@@ -5,6 +5,11 @@ All notable changes to **GitNoti** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-30
+
+### Fixed
+- Snapped Custom Floating Toast strictly to the **top-right corner** on Linux Wayland (Ubuntu GNOME) by enabling XWayland positioning (`GDK_BACKEND=x11`), re-applying position after show, and dynamically resizing the toast overlay to match the exact stack height.
+
 ## [0.4.0] - 2026-12-30
 
 ### Added

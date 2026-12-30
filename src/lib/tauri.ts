@@ -77,6 +77,8 @@ export const api = {
     invoke<void>("mark_done", { accountId, todoId }),
   markAllDone: () => invoke<void>("mark_all_done"),
   testNotification: () => invoke<void>("test_notification"),
+  resizeToastWindow: (height: number) =>
+    invoke<void>("resize_toast_window", { height }),
   dismissToastWindow: () => invoke<void>("dismiss_toast_window"),
   hideToTray: () => invoke<void>("hide_to_tray"),
   quitApp: () => invoke<void>("quit_app"),

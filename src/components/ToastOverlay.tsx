@@ -57,6 +57,13 @@ export function ToastOverlay() {
     });
   }, []);
 
+  // Resize toast window to exact stack height so invisible area never blocks clicks
+  useEffect(() => {
+    if (toasts.length === 0) return;
+    const height = toasts.length * 136 + 12;
+    api.resizeToastWindow(height).catch(() => {});
+  }, [toasts.length]);
+
   // Countdown timer for auto-dismiss (pauses on hover)
   useEffect(() => {
     if (toasts.length === 0) return;

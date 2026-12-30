@@ -21,7 +21,7 @@ use storage::{load_config, save_config};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Size, State, WindowEvent};
 use tokio::sync::mpsc::{self as tokio_mpsc, UnboundedReceiver, UnboundedSender};
 use uuid::Uuid;
 
@@ -161,11 +161,13 @@ fn emit_state(app: &AppHandle, config: &AppConfig, snap: &RuntimeSnapshot) {
     let _ = app.emit("state-updated", dto);
 }
 
-fn position_and_show_toast_window(app: &AppHandle) {
-    let Some(win) = app.get_webview_window("toast") else {
-        return;
-    };
-    if let Ok(Some(monitor)) = win.primary_monitor() {
+fn position_toast_top_right(win: &tauri::WebviewWindow) {
+    let monitor = win
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| win.current_monitor().ok().flatten());
+    if let Some(monitor) = monitor {
         let scale = monitor.scale_factor();
         let mon_pos = monitor.position();
         let mon_size = monitor.size();
@@ -176,7 +178,16 @@ fn position_and_show_toast_window(app: &AppHandle) {
         let y = mon_pos.y + margin_y;
         let _ = win.set_position(PhysicalPosition::new(x, y));
     }
+}
+
+fn position_and_show_toast_window(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("toast") else {
+        return;
+    };
+    position_toast_top_right(&win);
     let _ = win.show();
+    // Re-apply after show so Linux window managers never recenter the popup
+    position_toast_top_right(&win);
 }
 
 fn push_custom_toast(app: &AppHandle, dto: NotificationItemDto) {
@@ -376,6 +387,15 @@ fn test_notification(app: AppHandle, state: State<'_, SharedState>) {
             push_custom_toast(&app, sample);
             send_test_notification();
         }
+    }
+}
+
+#[tauri::command]
+fn resize_toast_window(app: AppHandle, height: f64) {
+    if let Some(win) = app.get_webview_window("toast") {
+        let clamped = height.clamp(120.0, 440.0);
+        let _ = win.set_size(Size::Logical(LogicalSize::new(384.0, clamped)));
+        position_toast_top_right(&win);
     }
 }
 
@@ -878,6 +898,7 @@ pub fn run() {
             mark_done,
             mark_all_done,
             test_notification,
+            resize_toast_window,
             dismiss_toast_window,
             hide_to_tray,
             quit_app,
