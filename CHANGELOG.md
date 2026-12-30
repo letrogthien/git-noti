@@ -5,6 +5,14 @@ All notable changes to **GitNoti** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.5] - 2026-12-30
+
+### Fixed
+- Polished the **Custom Floating Toast** on **Windows (WebView2)**:
+  - Forced true transparent WebView2 background (`Color(0, 0, 0, 0)`) so rounded corners never show an opaque box behind the card.
+  - Added generous shadow padding (`p-4`) and crisp solid surface styling (removed murky `backdrop-blur` & clipped `shadow-2xl`), plus a subtle 3px GitLab Ember left accent bar.
+  - Anchored Windows toast popups cleanly at the **bottom-right corner** right above the Windows taskbar (keeping top-right on Linux).
+
 ## [0.4.4] - 2026-12-30
 
 ### Fixed

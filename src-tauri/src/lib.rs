@@ -21,6 +21,7 @@ use storage::{load_config, save_config};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::window::Color;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Size, State, WindowEvent};
 use tokio::sync::mpsc::{self as tokio_mpsc, UnboundedReceiver, UnboundedSender};
 use uuid::Uuid;
@@ -161,7 +162,7 @@ fn emit_state(app: &AppHandle, config: &AppConfig, snap: &RuntimeSnapshot) {
     let _ = app.emit("state-updated", dto);
 }
 
-fn position_toast_top_right(win: &tauri::WebviewWindow) {
+fn position_toast_corner(win: &tauri::WebviewWindow) {
     let monitor = win
         .primary_monitor()
         .ok()
@@ -171,11 +172,19 @@ fn position_toast_top_right(win: &tauri::WebviewWindow) {
         let scale = monitor.scale_factor();
         let mon_pos = monitor.position();
         let mon_size = monitor.size();
-        let toast_w = (384.0 * scale) as i32;
-        let margin_x = (16.0 * scale) as i32;
-        let margin_y = (44.0 * scale) as i32;
-        let x = mon_pos.x + (mon_size.width as i32) - toast_w - margin_x;
-        let y = mon_pos.y + margin_y;
+        let win_size = win.outer_size().unwrap_or(tauri::PhysicalSize::new(
+            (396.0 * scale) as u32,
+            (164.0 * scale) as u32,
+        ));
+        let margin_x = (8.0 * scale) as i32;
+        let x = mon_pos.x + (mon_size.width as i32) - (win_size.width as i32) - margin_x;
+
+        #[cfg(target_os = "windows")]
+        let y =
+            mon_pos.y + (mon_size.height as i32) - (win_size.height as i32) - (52.0 * scale) as i32;
+        #[cfg(not(target_os = "windows"))]
+        let y = mon_pos.y + (36.0 * scale) as i32;
+
         let _ = win.set_position(PhysicalPosition::new(x, y));
     }
 }
@@ -184,10 +193,10 @@ fn position_and_show_toast_window(app: &AppHandle) {
     let Some(win) = app.get_webview_window("toast") else {
         return;
     };
-    position_toast_top_right(&win);
+    position_toast_corner(&win);
     let _ = win.show();
-    // Re-apply after show so Linux window managers never recenter the popup
-    position_toast_top_right(&win);
+    // Re-apply after show so window managers never recenter the popup
+    position_toast_corner(&win);
 }
 
 fn push_custom_toast(app: &AppHandle, dto: NotificationItemDto) {
@@ -393,9 +402,9 @@ fn test_notification(app: AppHandle, state: State<'_, SharedState>) {
 #[tauri::command]
 fn resize_toast_window(app: AppHandle, height: f64) {
     if let Some(win) = app.get_webview_window("toast") {
-        let clamped = height.clamp(120.0, 440.0);
-        let _ = win.set_size(Size::Logical(LogicalSize::new(384.0, clamped)));
-        position_toast_top_right(&win);
+        let clamped = height.clamp(148.0, 480.0);
+        let _ = win.set_size(Size::Logical(LogicalSize::new(396.0, clamped)));
+        position_toast_corner(&win);
     }
 }
 
@@ -949,6 +958,14 @@ pub fn run() {
         })
         .setup(move |app| {
             let app_handle = app.handle().clone();
+
+            // Force true transparent WebView2/WebKit background so rounded corners
+            // never show a white or gray rectangular box on Windows or Linux.
+            for label in ["main", "toast"] {
+                if let Some(win) = app.get_webview_window(label) {
+                    let _ = win.set_background_color(Some(Color(0, 0, 0, 0)));
+                }
+            }
 
             let tray_cfg = Arc::clone(&setup_config);
             let tray_snap = Arc::clone(&setup_snapshot);

@@ -57,10 +57,10 @@ export function ToastOverlay() {
     });
   }, []);
 
-  // Resize toast window to exact stack height so invisible area never blocks clicks
+  // Resize toast window to exact stack height + generous shadow margin so nothing clips
   useEffect(() => {
     if (toasts.length === 0) return;
-    const height = toasts.length * 136 + 12;
+    const height = toasts.length * 126 + 38;
     api.resizeToastWindow(height).catch(() => {});
   }, [toasts.length]);
 
@@ -98,9 +98,12 @@ export function ToastOverlay() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="flex flex-col gap-2.5 p-2 bg-transparent">
+    <div className="flex flex-col gap-2.5 p-4 bg-transparent">
       {toasts.map(({ item, remainingMs }, idx) => {
-        const pct = Math.max(0, Math.min(100, (remainingMs / TOAST_DURATION_MS) * 100));
+        const pct = Math.max(
+          0,
+          Math.min(100, (remainingMs / TOAST_DURATION_MS) * 100)
+        );
         return (
           <div
             key={item.key}
@@ -119,22 +122,25 @@ export function ToastOverlay() {
               )
             }
             className={cn(
-              "animate-toast-in overflow-hidden rounded-2xl border bg-card/95 text-card-foreground shadow-2xl backdrop-blur-xl transition-opacity",
+              "animate-toast-in relative overflow-hidden rounded-xl border bg-card text-card-foreground transition-opacity",
               idx === 0
-                ? "border-primary/40 shadow-black/40"
-                : "border-border opacity-95 shadow-black/30"
+                ? "border-border shadow-[0_8px_22px_rgba(0,0,0,0.28)] dark:border-white/15 dark:shadow-[0_10px_28px_rgba(0,0,0,0.55)]"
+                : "border-border/80 opacity-95 shadow-[0_6px_16px_rgba(0,0,0,0.2)] dark:shadow-[0_8px_20px_rgba(0,0,0,0.45)]"
             )}
           >
+            {/* Subtle left accent bar */}
+            <div className="absolute inset-y-0 left-0 w-[3px] bg-primary" />
+
             <div
               onClick={() => handleOpen(item)}
-              className="cursor-pointer px-3.5 pt-3 pb-2.5 hover:bg-accent/40 transition-colors"
+              className="cursor-pointer pl-4 pr-3 pt-2.5 pb-2.5 hover:bg-accent/35 transition-colors"
             >
-              {/* Top row: project + reason badge + close */}
-              <div className="flex items-center justify-between gap-2 mb-1.5">
+              {/* Top row: project + reason badge + dismiss */}
+              <div className="flex items-center justify-between gap-2 mb-1">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span
                     className={cn(
-                      "h-2 w-2 rounded-full shrink-0",
+                      "h-1.5 w-1.5 rounded-full shrink-0",
                       reasonDotClass(item.reason_code)
                     )}
                   />
@@ -143,7 +149,7 @@ export function ToastOverlay() {
                   </span>
                   <span
                     className={cn(
-                      "inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-semibold shrink-0",
+                      "inline-flex items-center rounded border px-1.5 py-0 text-[9.5px] font-semibold leading-4 shrink-0",
                       reasonBadgeClass(item.reason_code)
                     )}
                   >
@@ -156,7 +162,7 @@ export function ToastOverlay() {
                     e.stopPropagation();
                     dismiss(item.key);
                   }}
-                  className="rounded-md p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                  className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
                   title="Dismiss"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -171,7 +177,7 @@ export function ToastOverlay() {
                 {item.title}
               </p>
 
-              {/* Footer: author + actions */}
+              {/* Bottom row: author + compact actions */}
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate text-[11px] text-muted-foreground">
                   @{item.author}
@@ -183,7 +189,7 @@ export function ToastOverlay() {
                       e.stopPropagation();
                       handleMarkDone(item);
                     }}
-                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/25 transition-colors"
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 transition-colors"
                   >
                     <Check className="h-3 w-3" />
                     Done
@@ -203,8 +209,8 @@ export function ToastOverlay() {
               </div>
             </div>
 
-            {/* Auto-dismiss progress bar */}
-            <div className="h-[2.5px] w-full bg-muted/70">
+            {/* Razor-thin auto-dismiss progress bar */}
+            <div className="h-[2px] w-full bg-muted/60">
               <div
                 className="h-full bg-primary transition-[width] duration-100 ease-linear"
                 style={{ width: `${pct}%` }}
