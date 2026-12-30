@@ -954,6 +954,7 @@ pub fn run() {
             TrayIconBuilder::with_id(TRAY_ID)
                 .icon(initial_icon)
                 .tooltip("GitNoti — GitLab Notifications")
+                .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
