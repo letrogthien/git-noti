@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E1E2E"/>
+      <stop offset="100%" stop-color="#11111B"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="24" y1="24" x2="104" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FC6D26"/>
+      <stop offset="100%" stop-color="#E24329"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+  <rect x="4" y="4" width="120" height="120" rx="24" stroke="#313244" stroke-width="2"/>
+  <!-- Bell body -->
+  <path d="M64 26C47.43 26 36 37.8 36 54V72L28 84H100L92 72V54C92 37.8 80.57 26 64 26Z" fill="url(#accent)"/>
+  <!-- Bell clapper -->
+  <path d="M53 90C53 96.075 57.925 101 64 101C70.075 101 75 96.075 75 90H53Z" fill="#FCA326"/>
+  <!-- Notification dot -->
+  <circle cx="94" cy="34" r="12" fill="#A6E3A1" stroke="#11111B" stroke-width="4"/>
+</svg>
