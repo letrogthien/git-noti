@@ -9,7 +9,6 @@ use crate::ui::auth_view::{render_auth_view, AuthFormState, AuthViewAction};
 use crate::ui::settings::render_settings;
 use crate::ui::theme::{apply_theme, Palette};
 use egui::{Color32, Context, Margin, RichText, Stroke};
-use std::collections::HashSet;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex,
@@ -382,8 +381,6 @@ async fn run_background_daemon(
     mut tray_rx: UnboundedReceiver<TrayCommand>,
     mut noti_rx: UnboundedReceiver<NotiAction>,
 ) {
-    let mut known_keys: HashSet<String> = HashSet::new();
-    let mut has_initial_sync = false;
     let mut current_items: Vec<NotificationItem> = Vec::new();
 
     // Perform an initial sync right away if accounts exist
@@ -392,8 +389,6 @@ async fn run_background_daemon(
         &unread_count,
         &tray_handle,
         &noti_tx,
-        &mut known_keys,
-        &mut has_initial_sync,
         &mut current_items,
     )
     .await;
@@ -416,8 +411,6 @@ async fn run_background_daemon(
                     &unread_count,
                     &tray_handle,
                     &noti_tx,
-                    &mut known_keys,
-                    &mut has_initial_sync,
                     &mut current_items,
                 ).await;
             }
@@ -429,8 +422,6 @@ async fn run_background_daemon(
                             &unread_count,
                             &tray_handle,
                             &noti_tx,
-                            &mut known_keys,
-                            &mut has_initial_sync,
                             &mut current_items,
                         ).await;
                     }
@@ -467,8 +458,6 @@ async fn run_background_daemon(
                             &unread_count,
                             &tray_handle,
                             &noti_tx,
-                            &mut known_keys,
-                            &mut has_initial_sync,
                             &mut current_items,
                         ).await;
                     }
@@ -536,8 +525,6 @@ async fn sync_all_accounts(
     unread_count: &Arc<AtomicUsize>,
     tray_handle: &Arc<TrayHandle>,
     noti_tx: &UnboundedSender<NotiAction>,
-    known_keys: &mut HashSet<String>,
-    has_initial_sync: &mut bool,
     current_items: &mut Vec<NotificationItem>,
 ) {
     let (accounts, desktop_enabled, dnd) = {
@@ -561,6 +548,7 @@ async fn sync_all_accounts(
 
     let mut fetched = Vec::new();
     let mut refreshed = Vec::new();
+    let mut all_succeeded = true;
 
     for mut acc in accounts {
         if acc.needs_token_refresh() {
@@ -581,34 +569,65 @@ async fn sync_all_accounts(
                 }
             }
             Err(e) => {
+                all_succeeded = false;
                 tracing::warn!("Sync failed for {} (@{}): {}", acc.domain, acc.username, e);
             }
         }
     }
 
-    if !refreshed.is_empty() {
-        let mut cfg = shared_config.lock().unwrap();
-        for updated in refreshed {
-            if let Some(slot) = cfg.accounts.iter_mut().find(|a| a.id == updated.id) {
-                *slot = updated;
-            }
-        }
-        let _ = save_config(&cfg);
-    }
-
     // Sort newest first
     fetched.sort_by_key(|a| std::cmp::Reverse(a.todo.created_at));
 
-    // Push OS desktop notifications for newly arrived items
-    let mut newly_arrived = Vec::new();
-    for item in &fetched {
-        let key = item.key();
-        if *has_initial_sync && !known_keys.contains(&key) {
-            newly_arrived.push(item.clone());
+    // Compare against persisted `notified_keys` so items that arrived while the PC was off
+    // pop up immediately on next boot, while already-notified items are never duplicated.
+    let newly_arrived: Vec<NotificationItem> = {
+        let mut cfg = shared_config.lock().unwrap();
+        let mut dirty = false;
+
+        if !refreshed.is_empty() {
+            for updated in refreshed {
+                if let Some(slot) = cfg.accounts.iter_mut().find(|a| a.id == updated.id) {
+                    *slot = updated;
+                }
+            }
+            dirty = true;
         }
-        known_keys.insert(key);
-    }
-    *has_initial_sync = true;
+
+        let mut new_items = Vec::new();
+        let fetched_keys: std::collections::HashSet<String> =
+            fetched.iter().map(|i| i.key()).collect();
+
+        if !cfg.has_seeded_initial_sync {
+            // Very first baseline sync after install: record existing todos without flooding
+            for k in &fetched_keys {
+                cfg.notified_keys.insert(k.clone());
+            }
+            cfg.has_seeded_initial_sync = true;
+            dirty = true;
+        } else {
+            for item in &fetched {
+                let key = item.key();
+                if !cfg.notified_keys.contains(&key) {
+                    new_items.push(item.clone());
+                    cfg.notified_keys.insert(key);
+                    dirty = true;
+                }
+            }
+            // Prune done/resolved keys only when all accounts synced cleanly
+            if all_succeeded {
+                let before = cfg.notified_keys.len();
+                cfg.notified_keys.retain(|k| fetched_keys.contains(k));
+                if cfg.notified_keys.len() != before {
+                    dirty = true;
+                }
+            }
+        }
+
+        if dirty {
+            let _ = save_config(&cfg);
+        }
+        new_items
+    };
 
     if desktop_enabled && !dnd {
         for item in newly_arrived.iter().take(5) {
