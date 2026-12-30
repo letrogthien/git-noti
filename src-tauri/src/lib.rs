@@ -445,6 +445,16 @@ fn position_main_near_tray(win: &tauri::WebviewWindow) {
     }
 }
 
+fn snap_main_after_show(app: &AppHandle) {
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        if let Some(win) = app_clone.get_webview_window("main") {
+            position_main_near_tray(&win);
+        }
+    });
+}
+
 fn toggle_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         if win.is_visible().unwrap_or(false) {
@@ -455,6 +465,7 @@ fn toggle_main_window(app: &AppHandle) {
             let _ = win.unminimize();
             position_main_near_tray(&win);
             let _ = win.set_focus();
+            snap_main_after_show(app);
         }
     }
 }
@@ -466,6 +477,7 @@ fn show_main_window(app: &AppHandle) {
         let _ = win.unminimize();
         position_main_near_tray(&win);
         let _ = win.set_focus();
+        snap_main_after_show(app);
     }
 }
 
