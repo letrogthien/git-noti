@@ -9,97 +9,57 @@ on:
 permissions:
   contents: write
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
-  build:
-    name: Build (${{ matrix.target_name }})
-    runs-on: ${{ matrix.os }}
+  publish-tauri:
+    name: Build & Release (${{ matrix.platform }})
+    runs-on: ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            target_name: linux-x86_64
-            bin_name: git-noti
-          - os: windows-latest
-            target_name: windows-x86_64
-            bin_name: git-noti.exe
+          - platform: ubuntu-22.04
+          - platform: windows-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libdbus-1-dev \
-            libxkbcommon-dev \
-            libwayland-dev \
-            libgl1-mesa-dev \
-            pkg-config
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
 
-      - name: Build release binary
-        run: cargo build --release --locked
-
-      - name: Package Linux archive
+      - name: Install Linux Tauri dependencies
         if: runner.os == 'Linux'
-        shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME:-dev}"
-          STAGE="git-noti-${VERSION}-${{ matrix.target_name }}"
-          mkdir -p "$STAGE"
-          cp target/release/git-noti "$STAGE/"
-          cp README.md LICENSE assets/icon.svg "$STAGE/"
-          tar -czf "${STAGE}.tar.gz" "$STAGE"
-          echo "ARTIFACT=${STAGE}.tar.gz" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libdbus-1-dev \
+            pkg-config
 
-      - name: Package Windows archive
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $version = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "dev" }
-          $stage = "git-noti-$version-${{ matrix.target_name }}"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item target\release\git-noti.exe $stage\
-          Copy-Item README.md, LICENSE, assets\icon.svg $stage\
-          Compress-Archive -Path "$stage\*" -DestinationPath "$stage.zip" -Force
-          "ARTIFACT=$stage.zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Install frontend dependencies
+        run: npm ci
 
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+      - name: Build & publish Tauri bundles
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          name: release-${{ matrix.target_name }}
-          path: ${{ env.ARTIFACT }}
-
-  publish:
-    name: Publish GitHub Release
-    needs: build
-    runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
-
-    steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Generate SHA256 checksums
-        working-directory: dist
-        run: sha256sum * > SHA256SUMS.txt
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          files: dist/*
+          tagName: ${{ github.ref_name }}
+          releaseName: "GitNoti ${{ github.ref_name }}"
+          releaseBody: "Cross-platform Linux & Windows release of GitNoti."
+          releaseDraft: false
+          prerelease: false

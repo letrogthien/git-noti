@@ -1,0 +1,71 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 225 25% 97%;
+    --foreground: 224 30% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 224 30% 12%;
+    --primary: 17 85% 53%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 225 22% 93%;
+    --secondary-foreground: 224 25% 22%;
+    --muted: 225 20% 93%;
+    --muted-foreground: 222 14% 46%;
+    --accent: 225 25% 91%;
+    --accent-foreground: 224 30% 15%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 224 18% 88%;
+    --input: 224 18% 85%;
+    --ring: 17 85% 53%;
+    --radius: 0.65rem;
+  }
+
+  .dark {
+    --background: 232 22% 8%;
+    --foreground: 226 30% 93%;
+    --card: 232 20% 11%;
+    --card-foreground: 226 30% 93%;
+    --primary: 20 97% 57%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 231 19% 16%;
+    --secondary-foreground: 226 24% 86%;
+    --muted: 231 19% 15%;
+    --muted-foreground: 226 14% 58%;
+    --accent: 231 19% 19%;
+    --accent-foreground: 226 30% 95%;
+    --destructive: 0 72% 58%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 230 18% 19%;
+    --input: 230 18% 21%;
+    --ring: 20 97% 57%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    user-select: none;
+  }
+
+  input,
+  textarea {
+    user-select: text;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--border));
+  border-radius: 999px;
+}
