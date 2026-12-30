@@ -5,6 +5,12 @@ All notable changes to **GitNoti** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-12-30
+
+### Changed
+- Anchored the **GitNoti Popover** window directly beneath the System Tray (top-right on Linux, bottom-right on Windows) with `skipTaskbar: true`, `alwaysOnTop: true`, and `Esc` to dismiss back to tray.
+- Streamlined the System Tray menu with `Open GitNoti` right at the top.
+
 ## [0.4.1] - 2026-12-30
 
 ### Fixed

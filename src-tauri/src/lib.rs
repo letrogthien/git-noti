@@ -418,13 +418,42 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+fn position_main_near_tray(win: &tauri::WebviewWindow) {
+    let monitor = win
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| win.current_monitor().ok().flatten());
+    if let Some(monitor) = monitor {
+        let scale = monitor.scale_factor();
+        let mon_pos = monitor.position();
+        let mon_size = monitor.size();
+        let win_size = win.outer_size().unwrap_or(tauri::PhysicalSize::new(
+            (400.0 * scale) as u32,
+            (540.0 * scale) as u32,
+        ));
+        let margin_x = (12.0 * scale) as i32;
+        let x = mon_pos.x + (mon_size.width as i32) - (win_size.width as i32) - margin_x;
+
+        #[cfg(target_os = "windows")]
+        let y =
+            mon_pos.y + (mon_size.height as i32) - (win_size.height as i32) - (52.0 * scale) as i32;
+        #[cfg(not(target_os = "windows"))]
+        let y = mon_pos.y + (40.0 * scale) as i32;
+
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
+}
+
 fn toggle_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         if win.is_visible().unwrap_or(false) {
             let _ = win.hide();
         } else {
+            position_main_near_tray(&win);
             let _ = win.show();
             let _ = win.unminimize();
+            position_main_near_tray(&win);
             let _ = win.set_focus();
         }
     }
@@ -432,8 +461,10 @@ fn toggle_main_window(app: &AppHandle) {
 
 fn show_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
+        position_main_near_tray(&win);
         let _ = win.show();
         let _ = win.unminimize();
+        position_main_near_tray(&win);
         let _ = win.set_focus();
     }
 }
@@ -465,29 +496,26 @@ fn update_tray_icon_and_menu(
     }
 
     let mut url_map = HashMap::new();
-    let status_text = if has_error {
-        "GitNoti · Sync issue".to_string()
+    let open_label = if has_error {
+        "Open GitNoti · Sync issue".to_string()
     } else if unread > 0 {
-        format!("GitNoti · {} unread", unread)
+        format!("Open GitNoti ({} unread)", unread)
     } else {
-        "GitNoti · All caught up".to_string()
+        "Open GitNoti".to_string()
     };
 
     let mut builder = MenuBuilder::new(app);
-    if let Ok(header) = MenuItemBuilder::with_id("status", status_text)
-        .enabled(false)
-        .build(app)
-    {
-        builder = builder.item(&header);
+    if let Ok(open_item) = MenuItemBuilder::with_id("open", open_label).build(app) {
+        builder = builder.item(&open_item);
     }
 
     if !items.is_empty() {
         builder = builder.separator();
-        for (idx, item) in items.iter().take(8).enumerate() {
+        for (idx, item) in items.iter().take(6).enumerate() {
             let id = format!("noti_{}", idx);
-            let short = truncate_chars(item.title(), 42);
+            let short = truncate_chars(item.title(), 38);
             let label = format!(
-                "[{}] {} · {}",
+                "• {} {} — {}",
                 item.project_display(),
                 item.target_ref(),
                 short
@@ -500,18 +528,15 @@ fn update_tray_icon_and_menu(
     }
 
     builder = builder.separator();
-    if let Ok(open_item) = MenuItemBuilder::with_id("open", "Open GitNoti").build(app) {
-        builder = builder.item(&open_item);
-    }
-    if let Ok(sync_item) = MenuItemBuilder::with_id("sync", "↻ Sync Now").build(app) {
+    if let Ok(sync_item) = MenuItemBuilder::with_id("sync", "Sync Now").build(app) {
         builder = builder.item(&sync_item);
     }
     if unread > 0 {
-        if let Ok(done_all) = MenuItemBuilder::with_id("mark_all", "✓ Mark All Done").build(app) {
+        if let Ok(done_all) = MenuItemBuilder::with_id("mark_all", "Mark All Done").build(app) {
             builder = builder.item(&done_all);
         }
     }
-    if let Ok(test_item) = MenuItemBuilder::with_id("test_noti", "🔔 Test Alert").build(app) {
+    if let Ok(test_item) = MenuItemBuilder::with_id("test_noti", "Test Alert").build(app) {
         builder = builder.item(&test_item);
     }
     if let Ok(dnd_item) = CheckMenuItemBuilder::with_id("dnd", "Do Not Disturb")

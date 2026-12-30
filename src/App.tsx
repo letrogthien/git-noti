@@ -34,6 +34,16 @@ export function App() {
   }, [toast]);
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        api.hideToTray().catch(() => {});
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
     let unlisten: (() => void) | undefined;
 
     api.getState().then(setState).catch((e) => showToast(String(e), true));
