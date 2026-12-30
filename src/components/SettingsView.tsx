@@ -5,6 +5,7 @@ import {
   Moon,
   Plus,
   Power,
+  Rocket,
   Sun,
   Trash2,
 } from "lucide-react";
@@ -264,6 +265,26 @@ export function SettingsView({
                 }
               />
             </div>
+
+            <Separator />
+
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="flex items-center gap-1.5 text-xs font-medium">
+                  <Rocket className="h-3.5 w-3.5 text-primary" />
+                  Launch at login
+                </p>
+                <p className="text-[10.5px] text-muted-foreground">
+                  Start GitNoti automatically with your OS
+                </p>
+              </div>
+              <Switch
+                checked={state.launch_at_login}
+                onCheckedChange={(checked) =>
+                  updateSetting({ launch_at_login: checked })
+                }
+              />
+            </div>
           </div>
         </section>
 
@@ -308,7 +329,7 @@ export function SettingsView({
 
       {/* Footer */}
       <footer className="flex items-center justify-between border-t border-border bg-card/70 px-3.5 py-2.5 text-[11px] text-muted-foreground">
-        <span>v0.4.6 · Running in Tray</span>
+        <span>v0.4.7 · Running in Tray</span>
         <Button
           variant="destructive"
           size="xs"

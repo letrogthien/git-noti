@@ -5,6 +5,11 @@ All notable changes to **GitNoti** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.7] - 2026-12-30
+
+### Added
+- **Launch at login** (OS autostart) toggle in **Accounts & Settings** for both **Linux** (`~/.config/autostart/git-noti.desktop`) and **Windows** (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), synced with the actual OS state on startup.
+
 ## [0.4.6] - 2026-12-30
 
 ### Fixed

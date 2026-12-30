@@ -20,6 +20,9 @@ pub struct AppConfig {
     /// Do Not Disturb mode (pauses desktop popups while still syncing)
     #[serde(default)]
     pub do_not_disturb: bool,
+    /// Start GitNoti automatically when logging into the OS
+    #[serde(default)]
+    pub launch_at_login: bool,
     /// Remembered OAuth client IDs per domain so re-auth is 1 click
     #[serde(default)]
     pub saved_oauth_clients: HashMap<String, String>,
@@ -50,6 +53,7 @@ impl Default for AppConfig {
             desktop_notifications: true,
             notification_mode: NotificationMode::CustomToast,
             do_not_disturb: false,
+            launch_at_login: false,
             saved_oauth_clients: HashMap::new(),
             notified_keys: HashSet::new(),
             has_seeded_initial_sync: false,

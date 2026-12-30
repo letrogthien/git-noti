@@ -1,3 +1,4 @@
+mod autostart;
 mod config;
 mod gitlab;
 mod models;
@@ -109,6 +110,7 @@ pub struct AppStateDto {
     pub desktop_notifications: bool,
     pub notification_mode: NotificationMode,
     pub do_not_disturb: bool,
+    pub launch_at_login: bool,
     pub saved_oauth_clients: HashMap<String, String>,
     pub unread_count: usize,
     pub last_synced_at: Option<DateTime<Utc>>,
@@ -124,6 +126,7 @@ pub struct UpdateSettingsPayload {
     pub desktop_notifications: Option<bool>,
     pub notification_mode: Option<NotificationMode>,
     pub do_not_disturb: Option<bool>,
+    pub launch_at_login: Option<bool>,
 }
 
 #[derive(Default)]
@@ -148,6 +151,7 @@ fn build_state_dto(config: &AppConfig, snap: &RuntimeSnapshot) -> AppStateDto {
         desktop_notifications: config.desktop_notifications,
         notification_mode: config.notification_mode,
         do_not_disturb: config.do_not_disturb,
+        launch_at_login: config.launch_at_login,
         saved_oauth_clients: config.saved_oauth_clients.clone(),
         unread_count: snap.notifications.len(),
         last_synced_at: snap.last_synced_at,
@@ -344,6 +348,10 @@ fn update_settings(
         }
         if let Some(dnd) = payload.do_not_disturb {
             cfg.do_not_disturb = dnd;
+        }
+        if let Some(launch) = payload.launch_at_login {
+            autostart::set_enabled(launch)?;
+            cfg.launch_at_login = launch;
         }
         save_config(&cfg)?;
         let snap = state.snapshot.lock().unwrap();
@@ -912,7 +920,8 @@ pub fn run() {
         )
         .init();
 
-    let initial_config = load_config();
+    let mut initial_config = load_config();
+    initial_config.launch_at_login = autostart::is_enabled();
     let start_visible = initial_config.accounts.is_empty();
     let shared_config = Arc::new(Mutex::new(initial_config));
     let snapshot = Arc::new(Mutex::new(RuntimeSnapshot::default()));

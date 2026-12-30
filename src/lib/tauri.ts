@@ -37,6 +37,7 @@ export interface AppStateDto {
   desktop_notifications: boolean;
   notification_mode: NotificationMode;
   do_not_disturb: boolean;
+  launch_at_login: boolean;
   saved_oauth_clients: Record<string, string>;
   unread_count: number;
   last_synced_at: string | null;
@@ -51,6 +52,7 @@ export interface UpdateSettingsPayload {
   desktop_notifications?: boolean;
   notification_mode?: NotificationMode;
   do_not_disturb?: boolean;
+  launch_at_login?: boolean;
 }
 
 export const api = {
