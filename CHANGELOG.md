@@ -5,6 +5,14 @@ All notable changes to **GitNoti** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-30
+
+### Added
+- **4 Dynamic HiDPI System Tray Icons**: automatically switches between Idle (minimalist bell), Unread (bell with GitLab Ember `#FC6D26` dot), Do Not Disturb (dimmed crossed bell), and Sync Error (amber badge).
+- **Custom Floating Toast Popup**: always-on-top, non-focus-stealing, transparent shadcn/ui toast overlay with 6.5s auto-dismiss progress bar (pauses on hover), 1-click **Open**, and **Done** actions. Choose between `Custom`, `OS`, or `Both` in Settings.
+- **Frameless Linear/Raycast-Style Popover UI**: custom draggable header, live **Inbox** quick-glance tab + refined **Accounts & Settings** tab.
+- **System Theme (Auto)**: automatically follows your OS Dark/Light color scheme in real time (`Auto | Dark | Light`).
+
 ## [0.3.0] - 2026-12-30
 
 ### Changed

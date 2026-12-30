@@ -8,7 +8,7 @@
     --foreground: 224 30% 12%;
     --card: 0 0% 100%;
     --card-foreground: 224 30% 12%;
-    --primary: 17 85% 53%;
+    --primary: 18 96% 54%;
     --primary-foreground: 0 0% 100%;
     --secondary: 225 22% 93%;
     --secondary-foreground: 224 25% 22%;
@@ -20,27 +20,27 @@
     --destructive-foreground: 0 0% 100%;
     --border: 224 18% 88%;
     --input: 224 18% 85%;
-    --ring: 17 85% 53%;
+    --ring: 18 96% 54%;
     --radius: 0.65rem;
   }
 
   .dark {
-    --background: 232 22% 8%;
-    --foreground: 226 30% 93%;
-    --card: 232 20% 11%;
-    --card-foreground: 226 30% 93%;
+    --background: 228 24% 6.5%;
+    --foreground: 226 30% 94%;
+    --card: 228 23% 10%;
+    --card-foreground: 226 30% 94%;
     --primary: 20 97% 57%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 231 19% 16%;
-    --secondary-foreground: 226 24% 86%;
-    --muted: 231 19% 15%;
-    --muted-foreground: 226 14% 58%;
-    --accent: 231 19% 19%;
-    --accent-foreground: 226 30% 95%;
+    --secondary: 228 20% 15%;
+    --secondary-foreground: 226 24% 88%;
+    --muted: 228 20% 14%;
+    --muted-foreground: 222 14% 56%;
+    --accent: 228 20% 17%;
+    --accent-foreground: 226 30% 96%;
     --destructive: 0 72% 58%;
     --destructive-foreground: 0 0% 100%;
-    --border: 230 18% 19%;
-    --input: 230 18% 21%;
+    --border: 228 18% 17%;
+    --input: 228 18% 20%;
     --ring: 20 97% 57%;
   }
 
@@ -51,6 +51,12 @@
   body {
     font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
     user-select: none;
+    overflow: hidden;
+  }
+
+  body.toast-window,
+  html.toast-window {
+    background: transparent !important;
   }
 
   input,
@@ -59,8 +65,23 @@
   }
 }
 
+@keyframes toast-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(20px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.animate-toast-in {
+  animation: toast-slide-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
+  width: 5px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;

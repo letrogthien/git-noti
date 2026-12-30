@@ -4,30 +4,38 @@ mod models;
 mod notify;
 mod storage;
 
+use chrono::{DateTime, Utc};
 use config::AppConfig;
 use gitlab::auth::{
     authenticate_with_pat, refresh_oauth_token, run_oauth_pkce_flow, OAUTH_REDIRECT_URI,
     OAUTH_SCOPES,
 };
 use gitlab::client::GitLabClient;
-use models::{normalize_gitlab_domain, Account, AppTheme, NotificationItem};
+use models::{normalize_gitlab_domain, Account, AppTheme, NotificationItem, NotificationMode};
 use notify::{send_desktop_notification, send_test_notification, NotiAction};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use storage::{load_config, save_config};
+use tauri::image::Image;
 use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent};
 use tokio::sync::mpsc::{self as tokio_mpsc, UnboundedReceiver, UnboundedSender};
 use uuid::Uuid;
 
 const TRAY_ID: &str = "gitnoti-tray";
 
+const TRAY_ICON_IDLE: &[u8] = include_bytes!("../icons/tray-idle.png");
+const TRAY_ICON_UNREAD: &[u8] = include_bytes!("../icons/tray-unread.png");
+const TRAY_ICON_DND: &[u8] = include_bytes!("../icons/tray-dnd.png");
+const TRAY_ICON_ERROR: &[u8] = include_bytes!("../icons/tray-error.png");
+
 enum DaemonCommand {
     SyncNow,
     ConfigUpdated,
+    MarkDone { account_id: Uuid, todo_id: u64 },
     MarkAllDone,
 }
 
@@ -57,14 +65,53 @@ impl From<&Account> for AccountSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct NotificationItemDto {
+    pub key: String,
+    pub account_id: Uuid,
+    pub todo_id: u64,
+    pub project: String,
+    pub reason: String,
+    pub reason_code: String,
+    pub target_ref: String,
+    pub title: String,
+    pub author: String,
+    pub target_url: String,
+    pub created_at: DateTime<Utc>,
+    pub is_test: bool,
+}
+
+impl From<&NotificationItem> for NotificationItemDto {
+    fn from(item: &NotificationItem) -> Self {
+        Self {
+            key: item.key(),
+            account_id: item.account_id,
+            todo_id: item.todo.id,
+            project: item.project_display().to_string(),
+            reason: item.reason().label().to_string(),
+            reason_code: item.todo.action_name.clone(),
+            target_ref: item.target_ref(),
+            title: item.title().to_string(),
+            author: item.todo.author.username.clone(),
+            target_url: item.todo.target_url.clone(),
+            created_at: item.todo.created_at,
+            is_test: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct AppStateDto {
     pub accounts: Vec<AccountSummary>,
+    pub notifications: Vec<NotificationItemDto>,
     pub poll_interval_secs: u64,
     pub theme: AppTheme,
     pub desktop_notifications: bool,
+    pub notification_mode: NotificationMode,
     pub do_not_disturb: bool,
     pub saved_oauth_clients: HashMap<String, String>,
     pub unread_count: usize,
+    pub last_synced_at: Option<DateTime<Utc>>,
+    pub has_sync_error: bool,
     pub oauth_redirect_uri: String,
     pub oauth_scopes: String,
 }
@@ -74,39 +121,74 @@ pub struct UpdateSettingsPayload {
     pub poll_interval_secs: Option<u64>,
     pub theme: Option<AppTheme>,
     pub desktop_notifications: Option<bool>,
+    pub notification_mode: Option<NotificationMode>,
     pub do_not_disturb: Option<bool>,
+}
+
+#[derive(Default)]
+struct RuntimeSnapshot {
+    notifications: Vec<NotificationItemDto>,
+    last_synced_at: Option<DateTime<Utc>>,
+    has_sync_error: bool,
 }
 
 struct SharedState {
     config: Arc<Mutex<AppConfig>>,
-    unread_count: Arc<Mutex<usize>>,
+    snapshot: Arc<Mutex<RuntimeSnapshot>>,
     daemon_tx: UnboundedSender<DaemonCommand>,
 }
 
-fn build_state_dto(config: &AppConfig, unread_count: usize) -> AppStateDto {
+fn build_state_dto(config: &AppConfig, snap: &RuntimeSnapshot) -> AppStateDto {
     AppStateDto {
         accounts: config.accounts.iter().map(AccountSummary::from).collect(),
+        notifications: snap.notifications.clone(),
         poll_interval_secs: config.poll_interval_secs,
         theme: config.theme,
         desktop_notifications: config.desktop_notifications,
+        notification_mode: config.notification_mode,
         do_not_disturb: config.do_not_disturb,
         saved_oauth_clients: config.saved_oauth_clients.clone(),
-        unread_count,
+        unread_count: snap.notifications.len(),
+        last_synced_at: snap.last_synced_at,
+        has_sync_error: snap.has_sync_error,
         oauth_redirect_uri: OAUTH_REDIRECT_URI.to_string(),
         oauth_scopes: OAUTH_SCOPES.to_string(),
     }
 }
 
-fn emit_state(app: &AppHandle, config: &AppConfig, unread_count: usize) {
-    let dto = build_state_dto(config, unread_count);
+fn emit_state(app: &AppHandle, config: &AppConfig, snap: &RuntimeSnapshot) {
+    let dto = build_state_dto(config, snap);
     let _ = app.emit("state-updated", dto);
+}
+
+fn position_and_show_toast_window(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("toast") else {
+        return;
+    };
+    if let Ok(Some(monitor)) = win.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let mon_pos = monitor.position();
+        let mon_size = monitor.size();
+        let toast_w = (384.0 * scale) as i32;
+        let margin_x = (16.0 * scale) as i32;
+        let margin_y = (44.0 * scale) as i32;
+        let x = mon_pos.x + (mon_size.width as i32) - toast_w - margin_x;
+        let y = mon_pos.y + margin_y;
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
+    let _ = win.show();
+}
+
+fn push_custom_toast(app: &AppHandle, dto: NotificationItemDto) {
+    position_and_show_toast_window(app);
+    let _ = app.emit_to("toast", "push-toast", dto);
 }
 
 #[tauri::command]
 fn get_state(state: State<'_, SharedState>) -> AppStateDto {
     let cfg = state.config.lock().unwrap();
-    let unread = *state.unread_count.lock().unwrap();
-    build_state_dto(&cfg, unread)
+    let snap = state.snapshot.lock().unwrap();
+    build_state_dto(&cfg, &snap)
 }
 
 #[tauri::command]
@@ -144,9 +226,9 @@ async fn start_oauth(
             .retain(|a| !(a.domain == account.domain && a.user_id == account.user_id));
         cfg.accounts.push(account);
         save_config(&cfg)?;
-        let unread = *state.unread_count.lock().unwrap();
-        emit_state(&app, &cfg, unread);
-        build_state_dto(&cfg, unread)
+        let snap = state.snapshot.lock().unwrap();
+        emit_state(&app, &cfg, &snap);
+        build_state_dto(&cfg, &snap)
     };
 
     let _ = state.daemon_tx.send(DaemonCommand::ConfigUpdated);
@@ -171,9 +253,9 @@ async fn connect_pat(
             .retain(|a| !(a.domain == account.domain && a.user_id == account.user_id));
         cfg.accounts.push(account);
         save_config(&cfg)?;
-        let unread = *state.unread_count.lock().unwrap();
-        emit_state(&app, &cfg, unread);
-        build_state_dto(&cfg, unread)
+        let snap = state.snapshot.lock().unwrap();
+        emit_state(&app, &cfg, &snap);
+        build_state_dto(&cfg, &snap)
     };
 
     let _ = state.daemon_tx.send(DaemonCommand::ConfigUpdated);
@@ -194,9 +276,9 @@ fn toggle_account(
             acc.enabled = enabled;
         }
         save_config(&cfg)?;
-        let unread = *state.unread_count.lock().unwrap();
-        emit_state(&app, &cfg, unread);
-        build_state_dto(&cfg, unread)
+        let snap = state.snapshot.lock().unwrap();
+        emit_state(&app, &cfg, &snap);
+        build_state_dto(&cfg, &snap)
     };
     let _ = state.daemon_tx.send(DaemonCommand::SyncNow);
     Ok(dto)
@@ -212,9 +294,9 @@ fn remove_account(
         let mut cfg = state.config.lock().unwrap();
         cfg.accounts.retain(|a| a.id != account_id);
         save_config(&cfg)?;
-        let unread = *state.unread_count.lock().unwrap();
-        emit_state(&app, &cfg, unread);
-        build_state_dto(&cfg, unread)
+        let snap = state.snapshot.lock().unwrap();
+        emit_state(&app, &cfg, &snap);
+        build_state_dto(&cfg, &snap)
     };
     let _ = state.daemon_tx.send(DaemonCommand::SyncNow);
     Ok(dto)
@@ -237,13 +319,16 @@ fn update_settings(
         if let Some(desktop) = payload.desktop_notifications {
             cfg.desktop_notifications = desktop;
         }
+        if let Some(mode) = payload.notification_mode {
+            cfg.notification_mode = mode;
+        }
         if let Some(dnd) = payload.do_not_disturb {
             cfg.do_not_disturb = dnd;
         }
         save_config(&cfg)?;
-        let unread = *state.unread_count.lock().unwrap();
-        emit_state(&app, &cfg, unread);
-        build_state_dto(&cfg, unread)
+        let snap = state.snapshot.lock().unwrap();
+        emit_state(&app, &cfg, &snap);
+        build_state_dto(&cfg, &snap)
     };
     let _ = state.daemon_tx.send(DaemonCommand::ConfigUpdated);
     Ok(dto)
@@ -255,13 +340,50 @@ fn sync_now(state: State<'_, SharedState>) {
 }
 
 #[tauri::command]
+fn mark_done(state: State<'_, SharedState>, account_id: Uuid, todo_id: u64) {
+    let _ = state.daemon_tx.send(DaemonCommand::MarkDone {
+        account_id,
+        todo_id,
+    });
+}
+
+#[tauri::command]
 fn mark_all_done(state: State<'_, SharedState>) {
     let _ = state.daemon_tx.send(DaemonCommand::MarkAllDone);
 }
 
 #[tauri::command]
-fn test_notification() {
-    send_test_notification();
+fn test_notification(app: AppHandle, state: State<'_, SharedState>) {
+    let mode = state.config.lock().unwrap().notification_mode;
+    let sample = NotificationItemDto {
+        key: format!("test:{}", Uuid::new_v4()),
+        account_id: Uuid::nil(),
+        todo_id: 0,
+        project: "gitlab/git-noti".to_string(),
+        reason: "Review".to_string(),
+        reason_code: "review_requested".to_string(),
+        target_ref: "!42".to_string(),
+        title: "GitNoti custom floating alert is working!".to_string(),
+        author: "gitnoti-bot".to_string(),
+        target_url: "https://github.com/letrogthien/git-noti".to_string(),
+        created_at: Utc::now(),
+        is_test: true,
+    };
+    match mode {
+        NotificationMode::CustomToast => push_custom_toast(&app, sample),
+        NotificationMode::NativeOs => send_test_notification(),
+        NotificationMode::Both => {
+            push_custom_toast(&app, sample);
+            send_test_notification();
+        }
+    }
+}
+
+#[tauri::command]
+fn dismiss_toast_window(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("toast") {
+        let _ = win.hide();
+    }
 }
 
 #[tauri::command]
@@ -276,6 +398,18 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+fn toggle_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        if win.is_visible().unwrap_or(false) {
+            let _ = win.hide();
+        } else {
+            let _ = win.show();
+            let _ = win.unminimize();
+            let _ = win.set_focus();
+        }
+    }
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
@@ -284,10 +418,11 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
-fn rebuild_tray_menu(
+fn update_tray_icon_and_menu(
     app: &AppHandle,
     unread: usize,
     dnd: bool,
+    has_error: bool,
     items: &[NotificationItem],
     tray_urls: &Arc<Mutex<HashMap<String, String>>>,
 ) {
@@ -295,8 +430,24 @@ fn rebuild_tray_menu(
         return;
     };
 
+    // Dynamically update HiDPI tray icon based on live state
+    let icon_bytes = if dnd {
+        TRAY_ICON_DND
+    } else if has_error {
+        TRAY_ICON_ERROR
+    } else if unread > 0 {
+        TRAY_ICON_UNREAD
+    } else {
+        TRAY_ICON_IDLE
+    };
+    if let Ok(img) = Image::from_bytes(icon_bytes) {
+        let _ = tray.set_icon(Some(img));
+    }
+
     let mut url_map = HashMap::new();
-    let status_text = if unread > 0 {
+    let status_text = if has_error {
+        "GitNoti · Sync issue".to_string()
+    } else if unread > 0 {
         format!("GitNoti · {} unread", unread)
     } else {
         "GitNoti · All caught up".to_string()
@@ -312,9 +463,9 @@ fn rebuild_tray_menu(
 
     if !items.is_empty() {
         builder = builder.separator();
-        for (idx, item) in items.iter().take(10).enumerate() {
+        for (idx, item) in items.iter().take(8).enumerate() {
             let id = format!("noti_{}", idx);
-            let short = truncate_chars(item.title(), 44);
+            let short = truncate_chars(item.title(), 42);
             let label = format!(
                 "[{}] {} · {}",
                 item.project_display(),
@@ -329,6 +480,9 @@ fn rebuild_tray_menu(
     }
 
     builder = builder.separator();
+    if let Ok(open_item) = MenuItemBuilder::with_id("open", "Open GitNoti").build(app) {
+        builder = builder.item(&open_item);
+    }
     if let Ok(sync_item) = MenuItemBuilder::with_id("sync", "↻ Sync Now").build(app) {
         builder = builder.item(&sync_item);
     }
@@ -337,8 +491,7 @@ fn rebuild_tray_menu(
             builder = builder.item(&done_all);
         }
     }
-    if let Ok(test_item) = MenuItemBuilder::with_id("test_noti", "🔔 Test Notification").build(app)
-    {
+    if let Ok(test_item) = MenuItemBuilder::with_id("test_noti", "🔔 Test Alert").build(app) {
         builder = builder.item(&test_item);
     }
     if let Ok(dnd_item) = CheckMenuItemBuilder::with_id("dnd", "Do Not Disturb")
@@ -349,11 +502,6 @@ fn rebuild_tray_menu(
     }
 
     builder = builder.separator();
-    if let Ok(settings_item) =
-        MenuItemBuilder::with_id("settings", "⚙ Settings & Accounts").build(app)
-    {
-        builder = builder.item(&settings_item);
-    }
     if let Ok(quit_item) = MenuItemBuilder::with_id("quit", "Quit GitNoti").build(app) {
         builder = builder.item(&quit_item);
     }
@@ -365,6 +513,8 @@ fn rebuild_tray_menu(
 
     let tip = if dnd {
         format!("GitNoti ({} unread · DND)", unread)
+    } else if has_error {
+        "GitNoti — Sync error".to_string()
     } else if unread > 0 {
         format!("GitNoti ({} unread)", unread)
     } else {
@@ -386,7 +536,7 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
 async fn run_background_daemon(
     app: AppHandle,
     shared_config: Arc<Mutex<AppConfig>>,
-    unread_count: Arc<Mutex<usize>>,
+    snapshot: Arc<Mutex<RuntimeSnapshot>>,
     tray_urls: Arc<Mutex<HashMap<String, String>>>,
     noti_tx: UnboundedSender<NotiAction>,
     mut daemon_rx: UnboundedReceiver<DaemonCommand>,
@@ -397,7 +547,7 @@ async fn run_background_daemon(
     sync_all_accounts(
         &app,
         &shared_config,
-        &unread_count,
+        &snapshot,
         &tray_urls,
         &noti_tx,
         &mut current_items,
@@ -419,7 +569,7 @@ async fn run_background_daemon(
                 sync_all_accounts(
                     &app,
                     &shared_config,
-                    &unread_count,
+                    &snapshot,
                     &tray_urls,
                     &noti_tx,
                     &mut current_items,
@@ -431,7 +581,7 @@ async fn run_background_daemon(
                         sync_all_accounts(
                             &app,
                             &shared_config,
-                            &unread_count,
+                            &snapshot,
                             &tray_urls,
                             &noti_tx,
                             &mut current_items,
@@ -448,9 +598,19 @@ async fn run_background_daemon(
                             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                             ticker.tick().await;
                         }
-                        let unread = current_items.len();
-                        *unread_count.lock().unwrap() = unread;
-                        rebuild_tray_menu(&app, unread, dnd, &current_items, &tray_urls);
+                        let has_err = snapshot.lock().unwrap().has_sync_error;
+                        update_tray_icon_and_menu(&app, current_items.len(), dnd, has_err, &current_items, &tray_urls);
+                    }
+                    DaemonCommand::MarkDone { account_id, todo_id } => {
+                        mark_single_done(
+                            &app,
+                            &shared_config,
+                            &snapshot,
+                            &tray_urls,
+                            &mut current_items,
+                            account_id,
+                            todo_id,
+                        ).await;
                     }
                     DaemonCommand::MarkAllDone => {
                         let accounts: Vec<Account> = {
@@ -466,35 +626,27 @@ async fn run_background_daemon(
                             let mut cfg = shared_config.lock().unwrap();
                             cfg.notified_keys.clear();
                             let _ = save_config(&cfg);
-                            emit_state(&app, &cfg, 0);
+                            let mut snap = snapshot.lock().unwrap();
+                            snap.notifications.clear();
+                            emit_state(&app, &cfg, &snap);
                             cfg.do_not_disturb
                         };
-                        *unread_count.lock().unwrap() = 0;
-                        rebuild_tray_menu(&app, 0, dnd, &current_items, &tray_urls);
+                        update_tray_icon_and_menu(&app, 0, dnd, false, &current_items, &tray_urls);
                     }
                 }
             }
             Some(noti_act) = noti_rx.recv() => {
                 match noti_act {
                     NotiAction::MarkDone { account_id, todo_id } => {
-                        let acc_opt = {
-                            let cfg = shared_config.lock().unwrap();
-                            cfg.accounts.iter().find(|a| a.id == account_id).cloned()
-                        };
-                        if let Some(acc) = acc_opt {
-                            let client = GitLabClient::from_account(&acc);
-                            if client.mark_todo_done(todo_id).await.is_ok() {
-                                current_items.retain(|i| !(i.account_id == account_id && i.todo.id == todo_id));
-                                let unread = current_items.len();
-                                *unread_count.lock().unwrap() = unread;
-                                let dnd = {
-                                    let cfg = shared_config.lock().unwrap();
-                                    emit_state(&app, &cfg, unread);
-                                    cfg.do_not_disturb
-                                };
-                                rebuild_tray_menu(&app, unread, dnd, &current_items, &tray_urls);
-                            }
-                        }
+                        mark_single_done(
+                            &app,
+                            &shared_config,
+                            &snapshot,
+                            &tray_urls,
+                            &mut current_items,
+                            account_id,
+                            todo_id,
+                        ).await;
                     }
                 }
             }
@@ -502,15 +654,57 @@ async fn run_background_daemon(
     }
 }
 
+async fn mark_single_done(
+    app: &AppHandle,
+    shared_config: &Arc<Mutex<AppConfig>>,
+    snapshot: &Arc<Mutex<RuntimeSnapshot>>,
+    tray_urls: &Arc<Mutex<HashMap<String, String>>>,
+    current_items: &mut Vec<NotificationItem>,
+    account_id: Uuid,
+    todo_id: u64,
+) {
+    let acc_opt = {
+        let cfg = shared_config.lock().unwrap();
+        cfg.accounts.iter().find(|a| a.id == account_id).cloned()
+    };
+    if let Some(acc) = acc_opt {
+        let client = GitLabClient::from_account(&acc);
+        if client.mark_todo_done(todo_id).await.is_ok() {
+            let key = format!("{}:{}", account_id, todo_id);
+            current_items.retain(|i| !(i.account_id == account_id && i.todo.id == todo_id));
+            let (dnd, has_err) = {
+                let mut cfg = shared_config.lock().unwrap();
+                cfg.notified_keys.remove(&key);
+                let _ = save_config(&cfg);
+                let mut snap = snapshot.lock().unwrap();
+                snap.notifications = current_items
+                    .iter()
+                    .map(NotificationItemDto::from)
+                    .collect();
+                emit_state(app, &cfg, &snap);
+                (cfg.do_not_disturb, snap.has_sync_error)
+            };
+            update_tray_icon_and_menu(
+                app,
+                current_items.len(),
+                dnd,
+                has_err,
+                current_items,
+                tray_urls,
+            );
+        }
+    }
+}
+
 async fn sync_all_accounts(
     app: &AppHandle,
     shared_config: &Arc<Mutex<AppConfig>>,
-    unread_count: &Arc<Mutex<usize>>,
+    snapshot: &Arc<Mutex<RuntimeSnapshot>>,
     tray_urls: &Arc<Mutex<HashMap<String, String>>>,
     noti_tx: &UnboundedSender<NotiAction>,
     current_items: &mut Vec<NotificationItem>,
 ) {
-    let (accounts, desktop_enabled, dnd) = {
+    let (accounts, desktop_enabled, mode, dnd) = {
         let cfg = shared_config.lock().unwrap();
         (
             cfg.accounts
@@ -519,16 +713,21 @@ async fn sync_all_accounts(
                 .cloned()
                 .collect::<Vec<_>>(),
             cfg.desktop_notifications,
+            cfg.notification_mode,
             cfg.do_not_disturb,
         )
     };
 
     if accounts.is_empty() {
         current_items.clear();
-        *unread_count.lock().unwrap() = 0;
-        rebuild_tray_menu(app, 0, dnd, current_items, tray_urls);
-        let cfg = shared_config.lock().unwrap();
-        emit_state(app, &cfg, 0);
+        {
+            let cfg = shared_config.lock().unwrap();
+            let mut snap = snapshot.lock().unwrap();
+            snap.notifications.clear();
+            snap.has_sync_error = false;
+            emit_state(app, &cfg, &snap);
+        }
+        update_tray_icon_and_menu(app, 0, dnd, false, current_items, tray_urls);
         return;
     }
 
@@ -606,20 +805,36 @@ async fn sync_all_accounts(
         if dirty {
             let _ = save_config(&cfg);
         }
-        emit_state(app, &cfg, fetched.len());
+
+        let mut snap = snapshot.lock().unwrap();
+        snap.notifications = fetched.iter().map(NotificationItemDto::from).collect();
+        snap.last_synced_at = Some(Utc::now());
+        snap.has_sync_error = !all_succeeded;
+        emit_state(app, &cfg, &snap);
+
         new_items
     };
 
     if desktop_enabled && !dnd {
         for item in newly_arrived.iter().take(5) {
-            send_desktop_notification(item, noti_tx.clone());
+            match mode {
+                NotificationMode::CustomToast => {
+                    push_custom_toast(app, NotificationItemDto::from(item));
+                }
+                NotificationMode::NativeOs => {
+                    send_desktop_notification(item, noti_tx.clone());
+                }
+                NotificationMode::Both => {
+                    push_custom_toast(app, NotificationItemDto::from(item));
+                    send_desktop_notification(item, noti_tx.clone());
+                }
+            }
         }
     }
 
     let unread = fetched.len();
-    *unread_count.lock().unwrap() = unread;
     *current_items = fetched;
-    rebuild_tray_menu(app, unread, dnd, current_items, tray_urls);
+    update_tray_icon_and_menu(app, unread, dnd, !all_succeeded, current_items, tray_urls);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -634,20 +849,20 @@ pub fn run() {
     let initial_config = load_config();
     let start_visible = initial_config.accounts.is_empty();
     let shared_config = Arc::new(Mutex::new(initial_config));
-    let unread_count = Arc::new(Mutex::new(0usize));
+    let snapshot = Arc::new(Mutex::new(RuntimeSnapshot::default()));
     let tray_urls: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
     let (daemon_tx, daemon_rx) = tokio_mpsc::unbounded_channel();
     let (noti_tx, noti_rx) = tokio_mpsc::unbounded_channel();
 
     let setup_config = Arc::clone(&shared_config);
-    let setup_unread = Arc::clone(&unread_count);
+    let setup_snapshot = Arc::clone(&snapshot);
     let setup_urls = Arc::clone(&tray_urls);
     let setup_daemon_tx = daemon_tx.clone();
 
     tauri::Builder::default()
         .manage(SharedState {
             config: Arc::clone(&shared_config),
-            unread_count: Arc::clone(&unread_count),
+            snapshot: Arc::clone(&snapshot),
             daemon_tx: daemon_tx.clone(),
         })
         .invoke_handler(tauri::generate_handler![
@@ -660,13 +875,15 @@ pub fn run() {
             remove_account,
             update_settings,
             sync_now,
+            mark_done,
             mark_all_done,
             test_notification,
+            dismiss_toast_window,
             hide_to_tray,
             quit_app,
         ])
         .on_window_event(|window, event| {
-            // Closing window hides to system tray instead of quitting
+            // Closing main/toast window hides to tray instead of quitting
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
@@ -675,18 +892,21 @@ pub fn run() {
         .setup(move |app| {
             let app_handle = app.handle().clone();
 
-            // Build native cross-platform System Tray
             let tray_cfg = Arc::clone(&setup_config);
+            let tray_snap = Arc::clone(&setup_snapshot);
             let tray_urls_ev = Arc::clone(&setup_urls);
             let tray_daemon_tx = setup_daemon_tx.clone();
 
-            let icon = app
-                .default_window_icon()
-                .cloned()
-                .expect("Missing default window icon");
+            let initial_dnd = setup_config.lock().unwrap().do_not_disturb;
+            let initial_icon = Image::from_bytes(if initial_dnd {
+                TRAY_ICON_DND
+            } else {
+                TRAY_ICON_IDLE
+            })
+            .expect("Invalid embedded tray icon");
 
             TrayIconBuilder::with_id(TRAY_ID)
-                .icon(icon)
+                .icon(initial_icon)
                 .tooltip("GitNoti — GitLab Notifications")
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
@@ -695,13 +915,13 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        show_main_window(tray.app_handle());
+                        toggle_main_window(tray.app_handle());
                     }
                 })
                 .on_menu_event(move |app, event| {
                     let id = event.id().as_ref();
                     match id {
-                        "settings" => show_main_window(app),
+                        "open" => show_main_window(app),
                         "sync" => {
                             let _ = tray_daemon_tx.send(DaemonCommand::SyncNow);
                         }
@@ -709,16 +929,37 @@ pub fn run() {
                             let _ = tray_daemon_tx.send(DaemonCommand::MarkAllDone);
                         }
                         "test_noti" => {
-                            send_test_notification();
+                            let mode = tray_cfg.lock().unwrap().notification_mode;
+                            let sample = NotificationItemDto {
+                                key: format!("test:{}", Uuid::new_v4()),
+                                account_id: Uuid::nil(),
+                                todo_id: 0,
+                                project: "gitlab/git-noti".to_string(),
+                                reason: "Review".to_string(),
+                                reason_code: "review_requested".to_string(),
+                                target_ref: "!42".to_string(),
+                                title: "GitNoti custom floating alert is working!".to_string(),
+                                author: "gitnoti-bot".to_string(),
+                                target_url: "https://github.com/letrogthien/git-noti".to_string(),
+                                created_at: Utc::now(),
+                                is_test: true,
+                            };
+                            match mode {
+                                NotificationMode::CustomToast => push_custom_toast(app, sample),
+                                NotificationMode::NativeOs => send_test_notification(),
+                                NotificationMode::Both => {
+                                    push_custom_toast(app, sample);
+                                    send_test_notification();
+                                }
+                            }
                         }
                         "dnd" => {
                             {
                                 let mut cfg = tray_cfg.lock().unwrap();
                                 cfg.do_not_disturb = !cfg.do_not_disturb;
                                 let _ = save_config(&cfg);
-                                let unread =
-                                    *app.state::<SharedState>().unread_count.lock().unwrap();
-                                emit_state(app, &cfg, unread);
+                                let snap = tray_snap.lock().unwrap();
+                                emit_state(app, &cfg, &snap);
                             }
                             let _ = tray_daemon_tx.send(DaemonCommand::ConfigUpdated);
                         }
@@ -735,19 +976,18 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            let initial_dnd = setup_config.lock().unwrap().do_not_disturb;
-            rebuild_tray_menu(&app_handle, 0, initial_dnd, &[], &setup_urls);
+            update_tray_icon_and_menu(&app_handle, 0, initial_dnd, false, &[], &setup_urls);
 
             // Show window automatically ONLY on first run when no accounts exist
             if start_visible {
                 show_main_window(&app_handle);
             }
 
-            // Spawn always-on background polling & OS notification daemon
+            // Spawn always-on background polling & notification daemon
             tauri::async_runtime::spawn(run_background_daemon(
                 app_handle,
                 setup_config,
-                setup_unread,
+                setup_snapshot,
                 setup_urls,
                 noti_tx,
                 daemon_rx,

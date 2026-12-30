@@ -215,8 +215,17 @@ impl NotificationReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum AppTheme {
     #[default]
+    System,
     Dark,
     Light,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum NotificationMode {
+    #[default]
+    CustomToast,
+    NativeOs,
+    Both,
 }
 
 /// Normalize a user-entered GitLab domain into `(base_url, display_domain)`.

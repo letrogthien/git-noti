@@ -1,4 +1,4 @@
-use crate::models::{Account, AppTheme};
+use crate::models::{Account, AppTheme, NotificationMode};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -11,9 +11,12 @@ pub struct AppConfig {
     pub poll_interval_secs: u64,
     #[serde(default)]
     pub theme: AppTheme,
-    /// Enable native OS desktop notifications
+    /// Enable desktop notification popups
     #[serde(default = "default_true")]
     pub desktop_notifications: bool,
+    /// Custom floating toast vs native OS notification vs both
+    #[serde(default)]
+    pub notification_mode: NotificationMode,
     /// Do Not Disturb mode (pauses desktop popups while still syncing)
     #[serde(default)]
     pub do_not_disturb: bool,
@@ -43,8 +46,9 @@ impl Default for AppConfig {
         Self {
             accounts: Vec::new(),
             poll_interval_secs: default_poll_interval(),
-            theme: AppTheme::Dark,
+            theme: AppTheme::System,
             desktop_notifications: true,
+            notification_mode: NotificationMode::CustomToast,
             do_not_disturb: false,
             saved_oauth_clients: HashMap::new(),
             notified_keys: HashSet::new(),

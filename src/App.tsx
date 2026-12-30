@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Bell, BellOff, Loader2, Minus, RefreshCw } from "lucide-react";
 import { api, type AppStateDto } from "@/lib/tauri";
+import { useApplyTheme } from "@/lib/theme";
 import { AuthView } from "@/components/AuthView";
+import { InboxView } from "@/components/InboxView";
 import { SettingsView } from "@/components/SettingsView";
 import { cn } from "@/lib/utils";
+
+type ActiveTab = "inbox" | "settings";
 
 interface Toast {
   text: string;
@@ -12,8 +16,12 @@ interface Toast {
 
 export function App() {
   const [state, setState] = useState<AppStateDto | null>(null);
+  const [tab, setTab] = useState<ActiveTab>("inbox");
   const [addingAccount, setAddingAccount] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [syncing, setSyncing] = useState(false);
+
+  useApplyTheme(state?.theme);
 
   const showToast = (text: string, isError = false) => {
     setToast({ text, isError });
@@ -21,7 +29,7 @@ export function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), toast.isError ? 4500 : 2800);
+    const t = setTimeout(() => setToast(null), toast.isError ? 4000 : 2400);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -29,23 +37,19 @@ export function App() {
     let unlisten: (() => void) | undefined;
 
     api.getState().then(setState).catch((e) => showToast(String(e), true));
-    api.onStateUpdated((next) => setState(next)).then((fn) => {
-      unlisten = fn;
-    });
+    api
+      .onStateUpdated((next) => {
+        setState(next);
+        setSyncing(false);
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
 
     return () => {
       unlisten?.();
     };
   }, []);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (state?.theme === "Light") {
-      root.classList.remove("dark");
-    } else {
-      root.classList.add("dark");
-    }
-  }, [state?.theme]);
 
   if (!state) {
     return (
@@ -57,19 +61,145 @@ export function App() {
 
   const showAuth = state.accounts.length === 0 || addingAccount;
 
-  return (
-    <div className="min-h-screen bg-background text-foreground">
-      {showAuth ? (
+  if (showAuth) {
+    return (
+      <div className="h-screen w-screen overflow-hidden border border-border bg-background text-foreground">
         <AuthView
           state={state}
           canCancel={state.accounts.length > 0}
           onSuccess={(next, msg) => {
             setState(next);
             setAddingAccount(false);
+            setTab("inbox");
             showToast(msg);
           }}
           onCancel={() => setAddingAccount(false)}
         />
+      </div>
+    );
+  }
+
+  const handleToggleDnd = async () => {
+    try {
+      const next = await api.updateSettings({
+        do_not_disturb: !state.do_not_disturb,
+      });
+      setState(next);
+      showToast(next.do_not_disturb ? "Do Not Disturb enabled" : "Notifications resumed");
+    } catch (e) {
+      showToast(String(e), true);
+    }
+  };
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden border border-border bg-background text-foreground">
+      {/* Custom Frameless Drag Bar */}
+      <header
+        data-tauri-drag-region
+        className="flex items-center justify-between border-b border-border bg-card/85 px-3.5 py-2.5 backdrop-blur"
+      >
+        <div data-tauri-drag-region className="flex items-center gap-2">
+          <span
+            className={cn(
+              "h-2 w-2 rounded-full",
+              state.do_not_disturb
+                ? "bg-muted-foreground/50"
+                : state.has_sync_error
+                  ? "bg-amber-400"
+                  : "bg-primary shadow-[0_0_8px_hsl(var(--primary))]"
+            )}
+          />
+          <span
+            data-tauri-drag-region
+            className="text-[13px] font-semibold tracking-tight"
+          >
+            GitNoti
+          </span>
+          {state.unread_count > 0 && (
+            <span className="rounded-full bg-primary px-1.5 py-0 text-[10px] font-bold leading-4 text-primary-foreground">
+              {state.unread_count}
+            </span>
+          )}
+          {state.do_not_disturb && (
+            <span className="rounded-md border border-amber-500/30 bg-amber-500/15 px-1.5 py-0 text-[9.5px] font-semibold leading-4 text-amber-600 dark:text-amber-300">
+              DND
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setSyncing(true);
+              api.syncNow();
+            }}
+            title="Sync now"
+            className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", syncing && "animate-spin")} />
+          </button>
+          <button
+            type="button"
+            onClick={handleToggleDnd}
+            title={state.do_not_disturb ? "Disable Do Not Disturb" : "Enable Do Not Disturb"}
+            className={cn(
+              "flex h-6 w-6 items-center justify-center rounded-md transition-colors",
+              state.do_not_disturb
+                ? "bg-amber-500/15 text-amber-500 hover:bg-amber-500/25"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground"
+            )}
+          >
+            {state.do_not_disturb ? (
+              <BellOff className="h-3.5 w-3.5" />
+            ) : (
+              <Bell className="h-3.5 w-3.5" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => api.hideToTray()}
+            title="Hide to System Tray"
+            className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Segmented Tab Bar */}
+      <div className="border-b border-border px-3.5 py-2">
+        <div className="grid grid-cols-2 rounded-lg bg-muted p-0.5">
+          <button
+            type="button"
+            onClick={() => setTab("inbox")}
+            className={cn(
+              "rounded-md py-1 text-xs font-semibold transition-all",
+              tab === "inbox"
+                ? "bg-card text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            Inbox{state.unread_count > 0 ? ` (${state.unread_count})` : ""}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("settings")}
+            className={cn(
+              "rounded-md py-1 text-xs font-semibold transition-all",
+              tab === "settings"
+                ? "bg-card text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            Accounts &amp; Settings
+          </button>
+        </div>
+      </div>
+
+      {/* Body */}
+      {tab === "inbox" ? (
+        <InboxView state={state} onToast={showToast} />
       ) : (
         <SettingsView
           state={state}
@@ -79,10 +209,11 @@ export function App() {
         />
       )}
 
+      {/* In-app Feedback Toast */}
       {toast && (
         <div
           className={cn(
-            "fixed bottom-3 left-1/2 z-50 -translate-x-1/2 rounded-lg border px-3.5 py-2 text-xs font-medium shadow-lg backdrop-blur transition-all",
+            "fixed bottom-12 left-1/2 z-50 -translate-x-1/2 rounded-lg border px-3 py-1.5 text-[11.5px] font-medium shadow-lg backdrop-blur",
             toast.isError
               ? "border-destructive/40 bg-destructive/15 text-destructive"
               : "border-border bg-card/95 text-foreground"

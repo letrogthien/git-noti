@@ -1,25 +1,21 @@
 import {
   Bell,
   BellOff,
-  CheckCheck,
-  EyeOff,
+  Monitor,
   Moon,
   Plus,
   Power,
-  RefreshCw,
   Sun,
   Trash2,
 } from "lucide-react";
-import { api, type AppStateDto, type AppTheme } from "@/lib/tauri";
+import {
+  api,
+  type AppStateDto,
+  type AppTheme,
+  type NotificationMode,
+} from "@/lib/tauri";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -38,6 +34,27 @@ const POLL_OPTIONS = [
   { secs: 120, label: "2m" },
   { secs: 300, label: "5m" },
 ];
+
+const MODE_OPTIONS: { value: NotificationMode; label: string }[] = [
+  { value: "CustomToast", label: "Custom" },
+  { value: "NativeOs", label: "OS" },
+  { value: "Both", label: "Both" },
+];
+
+const THEME_OPTIONS: { value: AppTheme; label: string; Icon: typeof Monitor }[] = [
+  { value: "System", label: "Auto", Icon: Monitor },
+  { value: "Dark", label: "Dark", Icon: Moon },
+  { value: "Light", label: "Light", Icon: Sun },
+];
+
+function getInitials(name: string, username: string): string {
+  const src = name.trim() || username.trim();
+  const parts = src.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+  return src.slice(0, 2).toUpperCase();
+}
 
 export function SettingsView({
   state,
@@ -75,124 +92,83 @@ export function SettingsView({
     }
   };
 
-  const handleTheme = (theme: AppTheme) => {
-    updateSetting({ theme });
-  };
-
   return (
-    <div className="flex h-screen flex-col">
-      {/* Top Bar */}
-      <header className="flex items-center justify-between border-b border-border bg-card/80 px-4 py-3 backdrop-blur">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/15 text-primary">
-            <Bell className="h-4 w-4" />
-          </div>
-          <span className="text-sm font-semibold tracking-tight">GitNoti</span>
-          {state.unread_count > 0 ? (
-            <Badge>{state.unread_count} unread</Badge>
-          ) : (
-            <Badge variant="success">Active in tray</Badge>
-          )}
-          {state.do_not_disturb && <Badge variant="warning">DND</Badge>}
-        </div>
-
-        <Button
-          variant="outline"
-          size="xs"
-          onClick={() => api.hideToTray()}
-          title="Hide window and keep running in system tray"
-        >
-          <EyeOff className="h-3.5 w-3.5" />
-          Hide to Tray
-        </Button>
-      </header>
-
-      {/* Main Content */}
-      <main className="flex-1 overflow-y-auto p-4 space-y-3.5">
-        {/* OS Notification Center Info Banner */}
-        <div className="rounded-xl border border-primary/25 bg-primary/10 px-3.5 py-2.5">
-          <p className="text-xs font-medium text-foreground">
-            Native OS Notification Mode
-          </p>
-          <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
-            GitLab alerts are pushed straight to your OS Notification Center &
-            System Tray. Closing this window keeps GitNoti running silently in
-            the background — offline alerts catch up automatically on reboot.
-          </p>
-        </div>
-
-        {/* Connected Accounts */}
-        <Card>
-          <CardHeader className="flex-row items-center justify-between space-y-0 pb-2">
-            <div>
-              <CardTitle>GitLab Accounts</CardTitle>
-              <CardDescription>
-                Monitor gitlab.com & self-hosted instances
-              </CardDescription>
-            </div>
-            <Button size="xs" onClick={onAddAccount}>
-              <Plus className="h-3.5 w-3.5" />
-              Add Account
+    <div className="flex flex-1 flex-col min-h-0">
+      <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3.5">
+        {/* Accounts */}
+        <section className="space-y-2">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
+              GitLab Accounts
+            </h2>
+            <Button size="xs" className="h-6 px-2 text-[11px]" onClick={onAddAccount}>
+              <Plus className="h-3 w-3" />
+              Add
             </Button>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {state.accounts.length === 0 ? (
-              <p className="py-2 text-xs text-muted-foreground">
-                No accounts connected yet.
-              </p>
-            ) : (
-              state.accounts.map((acc) => (
-                <div
-                  key={acc.id}
-                  className="flex items-center justify-between rounded-lg border border-border bg-muted/40 px-3 py-2"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <Switch
-                      checked={acc.enabled}
-                      onCheckedChange={(checked) =>
-                        handleToggleAccount(acc.id, checked)
-                      }
-                    />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-xs font-semibold">
-                          @{acc.username}
-                        </span>
-                        <Badge variant="info">
-                          {acc.is_oauth ? "OAuth" : "PAT"}
-                        </Badge>
-                      </div>
-                      <p className="truncate text-[11px] text-muted-foreground">
-                        {acc.domain}
-                      </p>
+          </div>
+
+          <div className="space-y-2">
+            {state.accounts.map((acc) => (
+              <div
+                key={acc.id}
+                className="flex items-center justify-between gap-2.5 rounded-xl border border-border bg-card px-3 py-2.5"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-red-600 text-[11px] font-bold text-white shadow-sm">
+                    {getInitials(acc.display_name, acc.username)}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-xs font-semibold">
+                        @{acc.username}
+                      </span>
+                      <Badge variant="info" className="px-1.5 py-0 text-[9.5px]">
+                        {acc.is_oauth ? "OAuth" : "PAT"}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground mt-0.5">
+                      <span
+                        className={cn(
+                          "h-1.5 w-1.5 rounded-full shrink-0",
+                          acc.enabled ? "bg-emerald-500" : "bg-muted-foreground/40"
+                        )}
+                      />
+                      <span className="truncate">{acc.domain}</span>
                     </div>
                   </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Switch
+                    checked={acc.enabled}
+                    onCheckedChange={(checked) =>
+                      handleToggleAccount(acc.id, checked)
+                    }
+                  />
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-7 w-7 text-muted-foreground hover:text-destructive shrink-0"
+                    className="h-7 w-7 text-muted-foreground hover:text-destructive"
                     onClick={() => handleRemoveAccount(acc.id)}
                     title="Remove account"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 </div>
-              ))
-            )}
-          </CardContent>
-        </Card>
+              </div>
+            ))}
+          </div>
+        </section>
 
-        {/* OS Notifications & Sync */}
-        <Card>
-          <CardHeader>
-            <CardTitle>OS Notifications & Sync</CardTitle>
-            <CardDescription>
-              Background polling and desktop alert behavior
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3.5">
+        {/* Notifications & Sync */}
+        <section className="space-y-2">
+          <h2 className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
+            Notifications &amp; Sync
+          </h2>
+
+          <div className="rounded-xl border border-border bg-card px-3 py-2.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted-foreground">Check every</span>
+              <span className="text-xs font-medium">Check every</span>
               <div className="inline-flex rounded-lg bg-muted p-0.5">
                 {POLL_OPTIONS.map((opt) => {
                   const active = state.poll_interval_secs === opt.secs;
@@ -204,7 +180,40 @@ export function SettingsView({
                         updateSetting({ poll_interval_secs: opt.secs })
                       }
                       className={cn(
-                        "rounded-md px-2.5 py-1 text-[11px] font-medium transition-all",
+                        "rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition-all",
+                        active
+                          ? "bg-card text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <Separator />
+
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-medium">Alert style</p>
+                <p className="text-[10.5px] text-muted-foreground">
+                  Custom floating popup or OS native
+                </p>
+              </div>
+              <div className="inline-flex rounded-lg bg-muted p-0.5">
+                {MODE_OPTIONS.map((opt) => {
+                  const active = state.notification_mode === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() =>
+                        updateSetting({ notification_mode: opt.value })
+                      }
+                      className={cn(
+                        "rounded-md px-2 py-0.5 text-[10.5px] font-semibold transition-all",
                         active
                           ? "bg-card text-foreground shadow-sm"
                           : "text-muted-foreground hover:text-foreground"
@@ -221,9 +230,9 @@ export function SettingsView({
 
             <div className="flex items-center justify-between gap-3">
               <div>
-                <p className="text-xs font-medium">Push OS notifications</p>
-                <p className="text-[11px] text-muted-foreground">
-                  Show native desktop alerts for new assignments & mentions
+                <p className="text-xs font-medium">Notification popups</p>
+                <p className="text-[10.5px] text-muted-foreground">
+                  Alert on new items + catch up after reboot
                 </p>
               </div>
               <Switch
@@ -234,14 +243,16 @@ export function SettingsView({
               />
             </div>
 
+            <Separator />
+
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="flex items-center gap-1.5 text-xs font-medium">
                   <BellOff className="h-3.5 w-3.5 text-amber-500" />
                   Do Not Disturb
                 </p>
-                <p className="text-[11px] text-muted-foreground">
-                  Pause popups while keeping your system tray synced
+                <p className="text-[10.5px] text-muted-foreground">
+                  Pause popups while keeping tray synced
                 </p>
               </div>
               <Switch
@@ -251,92 +262,60 @@ export function SettingsView({
                 }
               />
             </div>
+          </div>
+        </section>
 
-            <Separator />
+        {/* Quick Actions & Theme (System / Dark / Light) */}
+        <div className="flex items-center justify-between gap-2">
+          <Button
+            variant="outline"
+            size="xs"
+            onClick={() => {
+              api.testNotification();
+              onToast("Sent test alert!");
+            }}
+          >
+            <Bell className="h-3 w-3" />
+            Test Alert
+          </Button>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="xs"
-                onClick={() => {
-                  api.testNotification();
-                  onToast("Sent test OS notification!");
-                }}
-              >
-                <Bell className="h-3.5 w-3.5" />
-                Test Notification
-              </Button>
-              <Button
-                variant="outline"
-                size="xs"
-                onClick={() => {
-                  api.syncNow();
-                  onToast("Syncing GitLab notifications…");
-                }}
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Sync Now
-              </Button>
-              {state.unread_count > 0 && (
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() => {
-                    api.markAllDone();
-                    onToast("Marked all notifications as done");
-                  }}
+          <div className="inline-flex rounded-lg border border-border bg-muted p-0.5">
+            {THEME_OPTIONS.map(({ value, label, Icon }) => {
+              const active = state.theme === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => updateSetting({ theme: value })}
+                  title={`Theme: ${value}`}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10.5px] font-semibold transition-all",
+                    active
+                      ? "bg-card text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
                 >
-                  <CheckCheck className="h-3.5 w-3.5" />
-                  Mark All Done
-                </Button>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+                  <Icon className="h-3 w-3" />
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
 
-        {/* Appearance & Quit */}
-        <Card>
-          <CardContent className="flex items-center justify-between p-3.5">
-            <div className="inline-flex rounded-lg bg-muted p-0.5">
-              <button
-                type="button"
-                onClick={() => handleTheme("Dark")}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all",
-                  state.theme === "Dark"
-                    ? "bg-card text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Moon className="h-3.5 w-3.5" />
-                Dark
-              </button>
-              <button
-                type="button"
-                onClick={() => handleTheme("Light")}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all",
-                  state.theme === "Light"
-                    ? "bg-card text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Sun className="h-3.5 w-3.5" />
-                Light
-              </button>
-            </div>
-
-            <Button
-              variant="destructive"
-              size="xs"
-              onClick={() => api.quitApp()}
-            >
-              <Power className="h-3.5 w-3.5" />
-              Quit GitNoti
-            </Button>
-          </CardContent>
-        </Card>
-      </main>
+      {/* Footer */}
+      <footer className="flex items-center justify-between border-t border-border bg-card/70 px-3.5 py-2.5 text-[11px] text-muted-foreground">
+        <span>v0.4.0 · Running in Tray</span>
+        <Button
+          variant="destructive"
+          size="xs"
+          onClick={() => api.quitApp()}
+        >
+          <Power className="h-3 w-3" />
+          Quit GitNoti
+        </Button>
+      </footer>
     </div>
   );
 }

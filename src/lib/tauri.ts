@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type AppTheme = "Dark" | "Light";
+export type AppTheme = "System" | "Dark" | "Light";
+export type NotificationMode = "CustomToast" | "NativeOs" | "Both";
 
 export interface AccountSummary {
   id: string;
@@ -13,14 +14,33 @@ export interface AccountSummary {
   enabled: boolean;
 }
 
+export interface NotificationItemDto {
+  key: string;
+  account_id: string;
+  todo_id: number;
+  project: string;
+  reason: string;
+  reason_code: string;
+  target_ref: string;
+  title: string;
+  author: string;
+  target_url: string;
+  created_at: string;
+  is_test: boolean;
+}
+
 export interface AppStateDto {
   accounts: AccountSummary[];
+  notifications: NotificationItemDto[];
   poll_interval_secs: number;
   theme: AppTheme;
   desktop_notifications: boolean;
+  notification_mode: NotificationMode;
   do_not_disturb: boolean;
   saved_oauth_clients: Record<string, string>;
   unread_count: number;
+  last_synced_at: string | null;
+  has_sync_error: boolean;
   oauth_redirect_uri: string;
   oauth_scopes: string;
 }
@@ -29,6 +49,7 @@ export interface UpdateSettingsPayload {
   poll_interval_secs?: number;
   theme?: AppTheme;
   desktop_notifications?: boolean;
+  notification_mode?: NotificationMode;
   do_not_disturb?: boolean;
 }
 
@@ -52,10 +73,32 @@ export const api = {
   updateSettings: (payload: UpdateSettingsPayload) =>
     invoke<AppStateDto>("update_settings", { payload }),
   syncNow: () => invoke<void>("sync_now"),
+  markDone: (accountId: string, todoId: number) =>
+    invoke<void>("mark_done", { accountId, todoId }),
   markAllDone: () => invoke<void>("mark_all_done"),
   testNotification: () => invoke<void>("test_notification"),
+  dismissToastWindow: () => invoke<void>("dismiss_toast_window"),
   hideToTray: () => invoke<void>("hide_to_tray"),
   quitApp: () => invoke<void>("quit_app"),
   onStateUpdated: (cb: (state: AppStateDto) => void): Promise<UnlistenFn> =>
     listen<AppStateDto>("state-updated", (ev) => cb(ev.payload)),
+  onPushToast: (cb: (item: NotificationItemDto) => void): Promise<UnlistenFn> =>
+    listen<NotificationItemDto>("push-toast", (ev) => cb(ev.payload)),
 };
+
+export function resolveDarkMode(theme: AppTheme): boolean {
+  if (theme === "Dark") return true;
+  if (theme === "Light") return false;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+export function formatRelativeTime(iso: string): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 15) return "just now";
+  if (diffSec < 60) return `${diffSec}s`;
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
