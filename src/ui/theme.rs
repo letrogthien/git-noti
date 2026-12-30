@@ -23,8 +23,6 @@ pub struct Palette {
     pub danger: Color32,
     pub info: Color32,
     pub mention_bg: Color32,
-    pub mention_fg: Color32,
-    pub highlight_border: Color32,
 }
 
 impl Palette {
@@ -58,8 +56,6 @@ impl Palette {
             danger: Color32::from_rgb(248, 113, 113),
             info: Color32::from_rgb(129, 140, 248),
             mention_bg: Color32::from_rgba_premultiplied(129, 140, 248, 38),
-            mention_fg: Color32::from_rgb(165, 180, 252),
-            highlight_border: Color32::from_rgb(252, 109, 38),
         }
     }
 
@@ -86,8 +82,6 @@ impl Palette {
             danger: Color32::from_rgb(220, 38, 38),
             info: Color32::from_rgb(79, 70, 229),
             mention_bg: Color32::from_rgba_premultiplied(79, 70, 229, 22),
-            mention_fg: Color32::from_rgb(67, 56, 202),
-            highlight_border: Color32::from_rgb(226, 67, 41),
         }
     }
 
@@ -299,15 +293,4 @@ pub fn render_pill(
             )
         })
         .response
-}
-
-pub fn avatar_initials(name: &str) -> String {
-    let mut parts = name.split_whitespace();
-    let first = parts.next().and_then(|s| s.chars().next());
-    let second = parts.next().and_then(|s| s.chars().next());
-    match (first, second) {
-        (Some(a), Some(b)) => format!("{}{}", a.to_uppercase(), b.to_uppercase()),
-        (Some(a), None) => a.to_uppercase().to_string(),
-        _ => "?".to_string(),
-    }
 }

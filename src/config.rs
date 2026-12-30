@@ -20,9 +20,6 @@ pub struct AppConfig {
     /// Do Not Disturb mode (pauses desktop popups while still syncing)
     #[serde(default)]
     pub do_not_disturb: bool,
-    /// Show system notes (e.g. "assigned to @x", "added label") inside expanded threads
-    #[serde(default)]
-    pub show_system_notes: bool,
     /// Pinned notification keys ("account_id:todo_id")
     #[serde(default)]
     pub pinned_keys: HashSet<String>,
@@ -51,7 +48,6 @@ impl Default for AppConfig {
             sort_order: SortOrder::NewestFirst,
             desktop_notifications: true,
             do_not_disturb: false,
-            show_system_notes: false,
             pinned_keys: HashSet::new(),
             snoozed_until: HashMap::new(),
             saved_oauth_clients: HashMap::new(),

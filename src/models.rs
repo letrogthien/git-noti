@@ -189,13 +189,6 @@ impl NotificationItem {
     pub fn project_display(&self) -> &str {
         self.todo.project.display_path()
     }
-
-    pub fn target_note_id(&self) -> Option<u64> {
-        // GitLab target_url often ends with `#note_123456`
-        let fragment = self.todo.target_url.split('#').nth(1)?;
-        let num = fragment.strip_prefix("note_")?;
-        num.parse::<u64>().ok()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,31 +240,6 @@ impl NotificationReason {
     pub fn is_review(&self) -> bool {
         matches!(self, Self::ReviewRequested | Self::ApprovalRequired)
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GitLabNote {
-    pub id: u64,
-    pub body: String,
-    pub author: GitLabUser,
-    pub created_at: DateTime<Utc>,
-    #[serde(default)]
-    pub updated_at: Option<DateTime<Utc>>,
-    #[serde(default)]
-    pub system: bool,
-    #[serde(default)]
-    pub resolvable: bool,
-    #[serde(default)]
-    pub resolved: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GitLabDiscussion {
-    pub id: String,
-    #[serde(default)]
-    pub individual_note: bool,
-    #[serde(default)]
-    pub notes: Vec<GitLabNote>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -367,29 +335,6 @@ pub fn format_relative_time(dt: DateTime<Utc>) -> String {
     }
 }
 
-/// Extract active `@mention` query at the end of the text (or before cursor) for autocomplete.
-/// Returns `Some((start_byte_index, query_without_at))` when user is typing `@...`.
-pub fn active_mention_query(text: &str) -> Option<(usize, &str)> {
-    let trimmed_end = text;
-    let at_pos = trimmed_end.rfind('@')?;
-    // Ensure '@' is at start of string or preceded by whitespace / punctuation
-    if at_pos > 0 {
-        let prev = trimmed_end[..at_pos].chars().next_back()?;
-        if prev.is_alphanumeric() || prev == '_' || prev == '.' {
-            return None;
-        }
-    }
-    let after = &trimmed_end[at_pos + 1..];
-    // No whitespace allowed inside a username query
-    if after.chars().any(|c| c.is_whitespace()) {
-        return None;
-    }
-    if after.len() > 32 {
-        return None;
-    }
-    Some((at_pos, after))
-}
-
 /// Normalize a user-entered GitLab domain into `(base_url, display_domain)`.
 /// Examples:
 /// - `gitlab.com` -> `("https://gitlab.com", "gitlab.com")`
@@ -448,14 +393,5 @@ mod tests {
             )
         );
         assert!(normalize_gitlab_domain("   ").is_err());
-    }
-
-    #[test]
-    fn test_active_mention_query() {
-        assert_eq!(active_mention_query("hello @ali"), Some((6, "ali")));
-        assert_eq!(active_mention_query("@"), Some((0, "")));
-        assert_eq!(active_mention_query("email@domain.com"), None);
-        assert_eq!(active_mention_query("hello @alice done"), None);
-        assert_eq!(active_mention_query("cc (@bob"), Some((4, "bob")));
     }
 }

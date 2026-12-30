@@ -166,15 +166,6 @@ pub fn render_settings(ui: &mut Ui, config: &mut AppConfig, palette: &Palette) -
                     {
                         actions.config_changed = true;
                     }
-                    if ui
-                        .checkbox(
-                            &mut config.show_system_notes,
-                            "Show GitLab system events in comment threads",
-                        )
-                        .changed()
-                    {
-                        actions.config_changed = true;
-                    }
 
                     if !config.snoozed_until.is_empty() {
                         ui.add_space(6.0);
@@ -222,14 +213,12 @@ pub fn render_settings(ui: &mut Ui, config: &mut AppConfig, palette: &Palette) -
                 section_card(ui, "Keyboard Shortcuts", palette, |ui| {
                     let shortcuts = [
                         ("j / k  or  ↑ / ↓", "Navigate notifications"),
-                        ("Enter", "Expand / collapse selected notification"),
-                        ("o", "Open in browser (direct mention link)"),
+                        ("Enter  or  o", "Open in browser (direct mention link)"),
                         ("d", "Mark selected notification as done"),
                         ("p", "Pin / unpin selected notification"),
                         ("/", "Focus search bar"),
                         ("Ctrl + R", "Sync notifications now"),
-                        ("Ctrl + Enter", "Send reply in composer"),
-                        ("Esc", "Collapse / clear search"),
+                        ("Esc", "Clear search / deselect"),
                     ];
                     for (key, desc) in shortcuts {
                         ui.horizontal(|ui| {

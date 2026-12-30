@@ -2,25 +2,23 @@ use crate::config::AppConfig;
 use crate::gitlab::auth::{authenticate_with_pat, refresh_oauth_token, run_oauth_pkce_flow};
 use crate::gitlab::client::GitLabClient;
 use crate::models::{
-    format_relative_time, normalize_gitlab_domain, Account, AppTheme, FilterTab, GitLabDiscussion,
-    GitLabUser, NotificationItem, SortOrder,
+    format_relative_time, normalize_gitlab_domain, Account, AppTheme, FilterTab, NotificationItem,
+    SortOrder,
 };
 use crate::notify::send_desktop_notification;
 use crate::storage::{load_config, save_config};
 use crate::tray::{TrayCommand, TrayHandle};
 use crate::ui::auth_view::{render_auth_view, AuthFormState, AuthViewAction};
-use crate::ui::detail::ThreadViewState;
 use crate::ui::header::render_header;
 use crate::ui::list::render_notification_list;
 use crate::ui::settings::render_settings;
 use crate::ui::theme::{apply_theme, Palette};
 use chrono::{DateTime, Utc};
 use egui::{Color32, Context, Margin, RichText, Stroke};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
-use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveView {
@@ -42,20 +40,6 @@ enum AppEvent {
     },
     TodoMarkedDone(Result<String, String>),
     AllMarkedDone(Result<(), String>),
-    DiscussionsLoaded {
-        key: String,
-        result: Result<Vec<GitLabDiscussion>, String>,
-    },
-    MembersLoaded {
-        account_id: Uuid,
-        project_id: u64,
-        members: Vec<GitLabUser>,
-    },
-    ReplySent {
-        key: String,
-        result: Result<(), String>,
-    },
-    MrApproved(Result<(), String>),
 }
 
 struct ToastMessage {
@@ -83,10 +67,6 @@ pub struct GitNotiApp {
     active_tab: FilterTab,
     selected_project: Option<String>,
     selected_key: Option<String>,
-    expanded_key: Option<String>,
-
-    threads: HashMap<String, ThreadViewState>,
-    members_by_project: HashMap<(Uuid, u64), Vec<GitLabUser>>,
 
     toast: Option<ToastMessage>,
     theme_applied: Option<AppTheme>,
@@ -130,9 +110,6 @@ impl GitNotiApp {
             active_tab: FilterTab::All,
             selected_project: None,
             selected_key: None,
-            expanded_key: None,
-            threads: HashMap::new(),
-            members_by_project: HashMap::new(),
             toast: None,
             ev_tx,
             ev_rx,
@@ -224,58 +201,6 @@ impl GitNotiApp {
         });
     }
 
-    fn load_thread_for_key(&mut self, key: &str, ctx: &Context) {
-        let Some(item) = self.items.iter().find(|i| i.key() == key).cloned() else {
-            return;
-        };
-        let Some(account) = self
-            .config
-            .accounts
-            .iter()
-            .find(|a| a.id == item.account_id)
-            .cloned()
-        else {
-            return;
-        };
-
-        let entry = self.threads.entry(key.to_string()).or_default();
-        entry.loading = true;
-        entry.error = None;
-
-        let tx = self.ev_tx.clone();
-        let ctx_clone = ctx.clone();
-        let key_owned = key.to_string();
-        let project_id = item.todo.project.id;
-        let target_type = item.todo.target_type.clone();
-        let target_iid = item.todo.target.iid;
-        let need_members = !self
-            .members_by_project
-            .contains_key(&(account.id, project_id));
-
-        self.rt.spawn(async move {
-            let client = GitLabClient::from_account(&account);
-            let res = client
-                .list_discussions(project_id, &target_type, target_iid)
-                .await
-                .map_err(|e| e.to_string());
-            let _ = tx.send(AppEvent::DiscussionsLoaded {
-                key: key_owned,
-                result: res,
-            });
-
-            if need_members {
-                if let Ok(members) = client.list_project_members(project_id).await {
-                    let _ = tx.send(AppEvent::MembersLoaded {
-                        account_id: account.id,
-                        project_id,
-                        members,
-                    });
-                }
-            }
-            ctx_clone.request_repaint();
-        });
-    }
-
     fn mark_done(&mut self, key: &str, ctx: &Context) {
         let Some(item) = self.items.iter().find(|i| i.key() == key).cloned() else {
             return;
@@ -292,9 +217,6 @@ impl GitNotiApp {
 
         // Optimistic UI removal
         self.items.retain(|i| i.key() != key);
-        if self.expanded_key.as_deref() == Some(key) {
-            self.expanded_key = None;
-        }
         if self.selected_key.as_deref() == Some(key) {
             self.selected_key = None;
         }
@@ -331,7 +253,6 @@ impl GitNotiApp {
         }
 
         self.items.clear();
-        self.expanded_key = None;
         self.selected_key = None;
         self.tray_handle.update_state(0, self.config.do_not_disturb);
 
@@ -350,95 +271,6 @@ impl GitNotiApp {
                 None => Ok(()),
             };
             let _ = tx.send(AppEvent::AllMarkedDone(res));
-            ctx_clone.request_repaint();
-        });
-    }
-
-    fn send_reply(
-        &mut self,
-        key: &str,
-        discussion_id: Option<String>,
-        body: String,
-        ctx: &Context,
-    ) {
-        let Some(item) = self.items.iter().find(|i| i.key() == key).cloned() else {
-            return;
-        };
-        let Some(account) = self
-            .config
-            .accounts
-            .iter()
-            .find(|a| a.id == item.account_id)
-            .cloned()
-        else {
-            return;
-        };
-
-        let entry = self.threads.entry(key.to_string()).or_default();
-        entry.sending = true;
-        entry.send_error = None;
-
-        let tx = self.ev_tx.clone();
-        let ctx_clone = ctx.clone();
-        let key_owned = key.to_string();
-
-        self.rt.spawn(async move {
-            let client = GitLabClient::from_account(&account);
-            let res = match discussion_id {
-                Some(disc_id) => client
-                    .reply_to_discussion(
-                        item.todo.project.id,
-                        &item.todo.target_type,
-                        item.todo.target.iid,
-                        &disc_id,
-                        &body,
-                    )
-                    .await
-                    .map(|_| ())
-                    .map_err(|e| e.to_string()),
-                None => client
-                    .post_note(
-                        item.todo.project.id,
-                        &item.todo.target_type,
-                        item.todo.target.iid,
-                        &body,
-                    )
-                    .await
-                    .map(|_| ())
-                    .map_err(|e| e.to_string()),
-            };
-            let _ = tx.send(AppEvent::ReplySent {
-                key: key_owned,
-                result: res,
-            });
-            ctx_clone.request_repaint();
-        });
-    }
-
-    fn approve_mr(&mut self, key: &str, ctx: &Context) {
-        let Some(item) = self.items.iter().find(|i| i.key() == key).cloned() else {
-            return;
-        };
-        let Some(account) = self
-            .config
-            .accounts
-            .iter()
-            .find(|a| a.id == item.account_id)
-            .cloned()
-        else {
-            return;
-        };
-
-        let tx = self.ev_tx.clone();
-        let ctx_clone = ctx.clone();
-
-        self.rt.spawn(async move {
-            let client = GitLabClient::from_account(&account);
-            let res = client
-                .approve_merge_request(item.todo.project.id, item.todo.target.iid)
-                .await
-                .map_err(|e| e.to_string());
-            let _ = tx.send(AppEvent::MrApproved(res));
             ctx_clone.request_repaint();
         });
     }
@@ -544,46 +376,6 @@ impl GitNotiApp {
                         self.trigger_sync(ctx);
                     }
                 },
-                AppEvent::DiscussionsLoaded { key, result } => {
-                    let entry = self.threads.entry(key).or_default();
-                    entry.loading = false;
-                    match result {
-                        Ok(discs) => {
-                            entry.discussions = discs;
-                            entry.error = None;
-                        }
-                        Err(e) => entry.error = Some(e),
-                    }
-                }
-                AppEvent::MembersLoaded {
-                    account_id,
-                    project_id,
-                    members,
-                } => {
-                    self.members_by_project
-                        .insert((account_id, project_id), members);
-                }
-                AppEvent::ReplySent { key, result } => {
-                    let entry = self.threads.entry(key.clone()).or_default();
-                    entry.sending = false;
-                    match result {
-                        Ok(()) => {
-                            entry.reply_draft.clear();
-                            entry.reply_to_discussion_id = None;
-                            entry.reply_to_author = None;
-                            entry.send_error = None;
-                            self.show_toast("Reply posted to GitLab", false);
-                            self.load_thread_for_key(&key, ctx);
-                        }
-                        Err(e) => {
-                            entry.send_error = Some(format!("Failed to send: {}", e));
-                        }
-                    }
-                }
-                AppEvent::MrApproved(result) => match result {
-                    Ok(()) => self.show_toast("Merge Request approved!", false),
-                    Err(e) => self.show_toast(format!("Approve failed: {}", e), true),
-                },
             }
         }
 
@@ -637,10 +429,10 @@ impl GitNotiApp {
             ctx.input(|i| i.key_pressed(egui::Key::J) || i.key_pressed(egui::Key::ArrowDown));
         let nav_up =
             ctx.input(|i| i.key_pressed(egui::Key::K) || i.key_pressed(egui::Key::ArrowUp));
-        let open_key = ctx.input(|i| i.key_pressed(egui::Key::O));
+        let open_key =
+            ctx.input(|i| i.key_pressed(egui::Key::O) || i.key_pressed(egui::Key::Enter));
         let done_key = ctx.input(|i| i.key_pressed(egui::Key::D));
         let pin_key = ctx.input(|i| i.key_pressed(egui::Key::P));
-        let enter_key = ctx.input(|i| i.key_pressed(egui::Key::Enter));
         let slash_key = ctx.input(|i| i.key_pressed(egui::Key::Slash));
         let esc_key = ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
@@ -650,10 +442,10 @@ impl GitNotiApp {
         }
 
         if esc_key {
-            if self.expanded_key.is_some() {
-                self.expanded_key = None;
-            } else if !self.search_query.is_empty() {
+            if !self.search_query.is_empty() {
                 self.search_query.clear();
+            } else {
+                self.selected_key = None;
             }
             return;
         }
@@ -680,14 +472,7 @@ impl GitNotiApp {
             };
             self.selected_key = Some(visible_keys[prev].clone());
         } else if let Some(sel) = self.selected_key.clone() {
-            if enter_key {
-                if self.expanded_key.as_deref() == Some(sel.as_str()) {
-                    self.expanded_key = None;
-                } else {
-                    self.expanded_key = Some(sel.clone());
-                    self.load_thread_for_key(&sel, ctx);
-                }
-            } else if open_key {
+            if open_key {
                 if let Some(item) = self.items.iter().find(|i| i.key() == sel) {
                     let _ = open::that(&item.todo.target_url);
                 }
@@ -1002,7 +787,6 @@ impl eframe::App for GitNotiApp {
                                 let matches_q = item.title().to_lowercase().contains(&q)
                                     || item.project_display().to_lowercase().contains(&q)
                                     || item.todo.author.username.to_lowercase().contains(&q)
-                                    || item.todo.body.to_lowercase().contains(&q)
                                     || item.target_ref().to_lowercase().contains(&q);
                                 if !matches_q {
                                     return false;
@@ -1012,7 +796,7 @@ impl eframe::App for GitNotiApp {
                         })
                         .collect();
 
-                    // Pinned items always float gently to top, then sort by chosen order
+                    // Pinned items float gently to top, then sort by chosen order
                     visible.sort_by(|a, b| {
                         let a_pin = self.config.is_pinned(&a.key());
                         let b_pin = self.config.is_pinned(&b.key());
@@ -1034,26 +818,13 @@ impl eframe::App for GitNotiApp {
                         ui,
                         &visible,
                         self.selected_key.as_deref(),
-                        self.expanded_key.as_deref(),
                         &self.config.pinned_keys,
-                        &mut self.threads,
-                        &self.members_by_project,
-                        self.config.show_system_notes,
                         &palette,
                         is_dark,
                     );
 
-                    // Handle list actions
                     if let Some(sel) = list_act.select_key {
                         self.selected_key = Some(sel);
-                    }
-                    if let Some(key) = list_act.toggle_expand {
-                        if self.expanded_key.as_deref() == Some(key.as_str()) {
-                            self.expanded_key = None;
-                        } else {
-                            self.expanded_key = Some(key.clone());
-                            self.load_thread_for_key(&key, ctx);
-                        }
                     }
                     if let Some(url) = list_act.open_url {
                         if let Err(e) = open::that(&url) {
@@ -1067,23 +838,11 @@ impl eframe::App for GitNotiApp {
                         self.toggle_pin(&key);
                     }
                     if let Some((key, dur)) = list_act.snooze {
-                        self.config.snoozed_until.insert(key.clone(), dur.until());
-                        if self.expanded_key.as_deref() == Some(key.as_str()) {
-                            self.expanded_key = None;
-                        }
+                        self.config.snoozed_until.insert(key, dur.until());
                         self.persist_config();
                         self.tray_handle
                             .update_state(self.active_unread_count(), self.config.do_not_disturb);
                         self.show_toast(format!("Snoozed for {}", dur.label()), false);
-                    }
-                    if let Some(key) = list_act.approve_mr {
-                        self.approve_mr(&key, ctx);
-                    }
-                    if let Some(key) = list_act.reload_thread {
-                        self.load_thread_for_key(&key, ctx);
-                    }
-                    if let Some((key, disc_id, body)) = list_act.send_reply {
-                        self.send_reply(&key, disc_id, body, ctx);
                     }
                     if list_act.copied_link {
                         self.show_toast("Direct link copied to clipboard", false);

@@ -1,5 +1,5 @@
 use crate::gitlab::error::GitLabError;
-use crate::models::{Account, GitLabDiscussion, GitLabNote, GitLabTodo, GitLabUser};
+use crate::models::{Account, GitLabTodo, GitLabUser};
 use reqwest::{header, Client, Response};
 
 #[derive(Clone)]
@@ -110,121 +110,6 @@ impl GitLabClient {
         let resp = self
             .http
             .post(self.api_url("todos/mark_as_done"))
-            .header(k, v)
-            .send()
-            .await?;
-        Self::check_response(resp).await?;
-        Ok(())
-    }
-
-    fn target_resource_path(
-        project_id: u64,
-        target_type: &str,
-        target_iid: u64,
-    ) -> Result<String, GitLabError> {
-        match target_type {
-            "Issue" => Ok(format!("projects/{}/issues/{}", project_id, target_iid)),
-            "MergeRequest" => Ok(format!(
-                "projects/{}/merge_requests/{}",
-                project_id, target_iid
-            )),
-            other => Err(GitLabError::UnsupportedTarget(other.to_string())),
-        }
-    }
-
-    /// Fetches full threaded discussions (comments & replies) for an Issue or Merge Request.
-    pub async fn list_discussions(
-        &self,
-        project_id: u64,
-        target_type: &str,
-        target_iid: u64,
-    ) -> Result<Vec<GitLabDiscussion>, GitLabError> {
-        let base = Self::target_resource_path(project_id, target_type, target_iid)?;
-        let (k, v) = self.auth_header();
-        let resp = self
-            .http
-            .get(self.api_url(&format!("{}/discussions", base)))
-            .header(k, v)
-            .query(&[("per_page", "100")])
-            .send()
-            .await?;
-        let resp = Self::check_response(resp).await?;
-        Ok(resp.json().await?)
-    }
-
-    /// Posts a new top-level comment on an Issue or Merge Request.
-    pub async fn post_note(
-        &self,
-        project_id: u64,
-        target_type: &str,
-        target_iid: u64,
-        body: &str,
-    ) -> Result<GitLabNote, GitLabError> {
-        let base = Self::target_resource_path(project_id, target_type, target_iid)?;
-        let (k, v) = self.auth_header();
-        let resp = self
-            .http
-            .post(self.api_url(&format!("{}/notes", base)))
-            .header(k, v)
-            .json(&serde_json::json!({ "body": body }))
-            .send()
-            .await?;
-        let resp = Self::check_response(resp).await?;
-        Ok(resp.json().await?)
-    }
-
-    /// Replies directly inside an existing discussion thread.
-    pub async fn reply_to_discussion(
-        &self,
-        project_id: u64,
-        target_type: &str,
-        target_iid: u64,
-        discussion_id: &str,
-        body: &str,
-    ) -> Result<GitLabNote, GitLabError> {
-        let base = Self::target_resource_path(project_id, target_type, target_iid)?;
-        let (k, v) = self.auth_header();
-        let resp = self
-            .http
-            .post(self.api_url(&format!("{}/discussions/{}/notes", base, discussion_id)))
-            .header(k, v)
-            .json(&serde_json::json!({ "body": body }))
-            .send()
-            .await?;
-        let resp = Self::check_response(resp).await?;
-        Ok(resp.json().await?)
-    }
-
-    /// Fetches project members (including inherited group members) for `@mention` autocomplete.
-    pub async fn list_project_members(
-        &self,
-        project_id: u64,
-    ) -> Result<Vec<GitLabUser>, GitLabError> {
-        let (k, v) = self.auth_header();
-        let resp = self
-            .http
-            .get(self.api_url(&format!("projects/{}/members/all", project_id)))
-            .header(k, v)
-            .query(&[("per_page", "100")])
-            .send()
-            .await?;
-        let resp = Self::check_response(resp).await?;
-        Ok(resp.json().await?)
-    }
-
-    /// Quick-approve a Merge Request directly from a review notification.
-    pub async fn approve_merge_request(
-        &self,
-        project_id: u64,
-        mr_iid: u64,
-    ) -> Result<(), GitLabError> {
-        let (k, v) = self.auth_header();
-        let resp = self
-            .http
-            .post(self.api_url(&format!(
-                "projects/{}/merge_requests/{}/approve",
-                project_id, mr_iid
-            )))
             .header(k, v)
             .send()
             .await?;

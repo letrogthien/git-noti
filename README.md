@@ -4,7 +4,7 @@
 
 # GitNoti
 
-**A fast, lightweight, ergonomic desktop notification client for GitLab.**  
+**A fast, ultra-clean desktop notification client for GitLab.**  
 Built in pure Rust for **Linux** and **Windows** — supports `gitlab.com` and self-hosted GitLab instances.
 
 [![CI](https://github.com/letrogthien/git-noti/actions/workflows/ci.yml/badge.svg)](https://github.com/letrogthien/git-noti/actions/workflows/ci.yml)
@@ -18,17 +18,16 @@ Built in pure Rust for **Linux** and **Windows** — supports `gitlab.com` and s
 
 ## Why GitNoti?
 
-GitLab's web UI buries mentions, assignments, and review requests behind browser tabs and noisy emails. **GitNoti** stays quietly in your system tray, delivers clean desktop alerts with **clear project context**, and lets you **expand, read threads, reply with `@mentions`, approve MRs, or jump straight to the exact comment** — without opening a heavy browser tab.
+GitLab's web UI buries mentions, assignments, and review requests behind browser tabs and noisy emails. **GitNoti** stays quietly in your system tray, delivers crisp desktop alerts with **clear project context**, and shows a calm, scannable **title-only notification feed** — click any title to jump straight to the exact GitLab issue, MR, or `#note_xxxx` mention in your browser.
 
 ## Features
 
 - **Domain-First GitLab OAuth 2.0 (PKCE)** — Enter any GitLab domain (`gitlab.com` or `git.yourcompany.com`) before authenticating via a local loopback callback (`127.0.0.1:42819/callback`) with automatic token refresh. Personal Access Token (PAT) login is also supported.
 - **Multi-Account & Multi-Instance** — Monitor personal `gitlab.com` and self-hosted company GitLab accounts side by side.
 - **Project-First Clarity** — Every notification card and OS toast displays a deterministic color-coded **project badge** (`group/project`), target reference (`#412`, `!865`), and reason pill (`Assigned`, `Mentioned`, `Direct @`, `Review`, `Pipeline`, `Conflict`).
-- **Compact by Default, Expandable Inline** — Scannable 2-line notification cards keep your inbox calm. Click any card (or press `Enter`) to expand inline.
-- **Threaded Comments & Live `@mention` Autocomplete** — View full Issue/MR discussions with Markdown rendering, highlighted mentions, and reply to the issue or directly inside a specific thread. Typing `@` pops up matching teammates from thread participants and project members (`Tab` or click to insert).
-- **Direct Mention Links** — One click (`Open in Browser ↗` or `o`) opens GitLab straight to the exact `#note_xxxx` anchor.
-- **Ergonomic Triage** — Filter by category (`All`, `Assigned`, `Mentions`, `Reviews`, `Pinned`) or **Project**, instant fuzzy search (`/`), **Pin**, **Snooze** (`15m`, `1h`, `3h`, `Tomorrow`), **Quick-Approve MR**, **Mark Done**, and **Mark All Done**.
+- **Title-Only, Zero Clutter** — Compact, high-signal notification cards showing only what matters: project, reason, title, author, and time.
+- **Direct Mention Links** — Click any title (or press `Enter` / `o`) to open GitLab straight to the exact `#note_xxxx` mention anchor, or copy the link in one click.
+- **Ergonomic Triage** — Filter by category (`All`, `Assigned`, `Mentions`, `Reviews`, `Pinned`) or **Project**, instant fuzzy search (`/`), **Pin**, **Snooze** (`15m`, `1h`, `3h`, `Tomorrow`), **Mark Done**, and **Mark All Done**.
 - **Native System Tray & OS Notifications** — Native Linux StatusNotifierItem (Wayland/X11, no GTK conflict) and Windows Tray icon, plus native desktop alerts with **Do Not Disturb** toggle.
 - **Obsidian Dark & Porcelain Light Themes** — Carefully tuned contrast, spacing, and typography.
 
@@ -74,15 +73,12 @@ Prefer not to create an OAuth app? Switch to the **Personal Access Token** tab a
 | Shortcut | Action |
 | :--- | :--- |
 | `j` / `k` or `↑` / `↓` | Navigate notifications |
-| `Enter` | Expand / collapse selected notification |
-| `o` | Open direct mention link in browser |
+| `Enter` or `o` | Open direct mention link in browser |
 | `d` | Mark selected notification as done |
 | `p` | Pin / unpin selected notification |
 | `/` | Focus search bar |
 | `Ctrl + R` | Sync notifications now |
-| `Ctrl + Enter` | Send reply in comment composer |
-| `Tab` | Accept top `@mention` autocomplete suggestion |
-| `Esc` | Collapse expanded card / clear search |
+| `Esc` | Clear search / deselect |
 
 ## Project Structure
 
@@ -92,20 +88,18 @@ src/
 ├── app.rs             # Application state, Tokio async bridge, polling & keyboard shortcuts
 ├── config.rs          # Persistent configuration (accounts, polling, theme, DND, pins, snoozes)
 ├── storage.rs         # Atomic local config persistence (0600 permissions on Unix)
-├── models.rs          # GitLab domain models, mention query parser & domain normalizer
+├── models.rs          # GitLab domain models & domain normalizer
 ├── notify.rs          # Cross-platform native desktop notifications (Linux D-Bus / Windows Toast)
 ├── tray.rs            # Cross-platform system tray (Linux ksni / Windows tray-icon)
 ├── gitlab/
 │   ├── auth.rs        # Domain-first OAuth 2.0 PKCE loopback server, token refresh & PAT auth
-│   ├── client.rs      # Async GitLab API v4 client (todos, discussions, notes, members, MR approve)
+│   ├── client.rs      # Async GitLab API v4 client (todos, mark done, current user)
 │   └── error.rs       # Typed GitLab API & OAuth errors
 └── ui/
     ├── theme.rs       # Obsidian Dark & Porcelain Light palettes + deterministic project badges
-    ├── markdown.rs    # Lightweight Markdown renderer with code blocks & @mention highlights
     ├── auth_view.rs   # Domain-first OAuth & PAT onboarding view
     ├── header.rs      # Top bar, search, filter tabs, project filter & sort controls
-    ├── list.rs        # Compact-by-default notification feed with inline expansion
-    ├── detail.rs      # Expanded thread viewer, quick actions & @mention reply composer
+    ├── list.rs        # Compact title-only notification feed with quick triage actions
     └── settings.rs    # Accounts, polling, DND, theme & shortcuts settings
 ```
 

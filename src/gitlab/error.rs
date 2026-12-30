@@ -19,7 +19,4 @@ pub enum GitLabError {
 
     #[error("OAuth error: {0}")]
     OAuth(String),
-
-    #[error("Unsupported target type for comments: {0}")]
-    UnsupportedTarget(String),
 }
