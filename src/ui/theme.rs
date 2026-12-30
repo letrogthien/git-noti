@@ -1,4 +1,4 @@
-use crate::models::{AppTheme, NotificationReason};
+use crate::models::AppTheme;
 use egui::{Color32, Context, CornerRadius, FontId, Margin, Stroke, Style, Visuals};
 
 #[derive(Debug, Clone, Copy)]
@@ -33,22 +33,21 @@ impl Palette {
         }
     }
 
-    /// Obsidian Dark — calm, high-contrast, inspired by Linear & Catppuccin Mocha
     pub fn dark() -> Self {
         Self {
-            bg_canvas: Color32::from_rgb(17, 18, 25),         // #111219
-            bg_surface: Color32::from_rgb(24, 26, 36),        // #181A24
-            bg_elevated: Color32::from_rgb(31, 34, 47),       // #1F222F
-            bg_hover: Color32::from_rgb(36, 40, 56),          // #242838
-            bg_selected: Color32::from_rgb(40, 44, 62),       // #282C3E
-            bg_input: Color32::from_rgb(20, 22, 31),          // #14161F
-            bg_code: Color32::from_rgb(15, 16, 23),           // #0F1017
-            border_subtle: Color32::from_rgb(42, 46, 63),     // #2A2E3F
-            border_strong: Color32::from_rgb(63, 69, 94),     // #3F455E
-            text_primary: Color32::from_rgb(233, 236, 246),   // #E9ECF6
-            text_secondary: Color32::from_rgb(166, 174, 198), // #A6AEC6
-            text_muted: Color32::from_rgb(112, 120, 145),     // #707891
-            accent: Color32::from_rgb(252, 109, 38),          // #FC6D26 (GitLab Orange)
+            bg_canvas: Color32::from_rgb(17, 18, 25),
+            bg_surface: Color32::from_rgb(24, 26, 36),
+            bg_elevated: Color32::from_rgb(31, 34, 47),
+            bg_hover: Color32::from_rgb(36, 40, 56),
+            bg_selected: Color32::from_rgb(40, 44, 62),
+            bg_input: Color32::from_rgb(20, 22, 31),
+            bg_code: Color32::from_rgb(15, 16, 23),
+            border_subtle: Color32::from_rgb(42, 46, 63),
+            border_strong: Color32::from_rgb(63, 69, 94),
+            text_primary: Color32::from_rgb(233, 236, 246),
+            text_secondary: Color32::from_rgb(166, 174, 198),
+            text_muted: Color32::from_rgb(112, 120, 145),
+            accent: Color32::from_rgb(252, 109, 38),
             accent_soft: Color32::from_rgba_premultiplied(252, 109, 38, 34),
             accent_text: Color32::from_rgb(255, 146, 92),
             success: Color32::from_rgb(74, 222, 128),
@@ -59,14 +58,13 @@ impl Palette {
         }
     }
 
-    /// Porcelain Light — crisp, airy, low-glare daylight theme
     pub fn light() -> Self {
         Self {
-            bg_canvas: Color32::from_rgb(245, 246, 250),   // #F5F6FA
-            bg_surface: Color32::from_rgb(255, 255, 255),  // #FFFFFF
-            bg_elevated: Color32::from_rgb(248, 249, 252), // #F8F9FC
-            bg_hover: Color32::from_rgb(239, 242, 249),    // #EFF2F9
-            bg_selected: Color32::from_rgb(233, 238, 250), // #E9EEFA
+            bg_canvas: Color32::from_rgb(245, 246, 250),
+            bg_surface: Color32::from_rgb(255, 255, 255),
+            bg_elevated: Color32::from_rgb(248, 249, 252),
+            bg_hover: Color32::from_rgb(239, 242, 249),
+            bg_selected: Color32::from_rgb(233, 238, 250),
             bg_input: Color32::from_rgb(255, 255, 255),
             bg_code: Color32::from_rgb(241, 243, 248),
             border_subtle: Color32::from_rgb(225, 229, 238),
@@ -84,136 +82,6 @@ impl Palette {
             mention_bg: Color32::from_rgba_premultiplied(79, 70, 229, 22),
         }
     }
-
-    pub fn reason_colors(&self, reason: NotificationReason, is_dark: bool) -> (Color32, Color32) {
-        let (fg, bg_dark, bg_light) = match reason {
-            NotificationReason::Assigned => (
-                if is_dark {
-                    Color32::from_rgb(110, 231, 183)
-                } else {
-                    Color32::from_rgb(4, 120, 87)
-                },
-                Color32::from_rgb(20, 52, 43),
-                Color32::from_rgb(209, 250, 229),
-            ),
-            NotificationReason::Mentioned | NotificationReason::DirectlyAddressed => (
-                if is_dark {
-                    Color32::from_rgb(165, 180, 252)
-                } else {
-                    Color32::from_rgb(67, 56, 202)
-                },
-                Color32::from_rgb(35, 37, 68),
-                Color32::from_rgb(224, 231, 255),
-            ),
-            NotificationReason::ReviewRequested | NotificationReason::ApprovalRequired => (
-                if is_dark {
-                    Color32::from_rgb(252, 211, 77)
-                } else {
-                    Color32::from_rgb(180, 83, 9)
-                },
-                Color32::from_rgb(56, 44, 22),
-                Color32::from_rgb(254, 243, 199),
-            ),
-            NotificationReason::BuildFailed | NotificationReason::Unmergeable => (
-                if is_dark {
-                    Color32::from_rgb(252, 165, 165)
-                } else {
-                    Color32::from_rgb(185, 28, 28)
-                },
-                Color32::from_rgb(62, 27, 32),
-                Color32::from_rgb(254, 226, 226),
-            ),
-            NotificationReason::Marked | NotificationReason::Other => (
-                self.text_secondary,
-                self.bg_elevated,
-                Color32::from_rgb(236, 239, 245),
-            ),
-        };
-        (fg, if is_dark { bg_dark } else { bg_light })
-    }
-}
-
-/// Deterministic, visually pleasing pill colors for a project path so each project
-/// is instantly recognizable at a glance.
-pub fn project_badge_colors(project_path: &str, is_dark: bool) -> (Color32, Color32) {
-    let mut hash: u32 = 2166136261;
-    for b in project_path.as_bytes() {
-        hash ^= *b as u32;
-        hash = hash.wrapping_mul(16777619);
-    }
-
-    const DARK_PALETTE: &[(Color32, Color32)] = &[
-        (
-            Color32::from_rgb(147, 197, 253),
-            Color32::from_rgb(25, 42, 66),
-        ), // Sky
-        (
-            Color32::from_rgb(196, 181, 253),
-            Color32::from_rgb(43, 33, 68),
-        ), // Violet
-        (
-            Color32::from_rgb(110, 231, 183),
-            Color32::from_rgb(20, 50, 44),
-        ), // Emerald
-        (
-            Color32::from_rgb(253, 186, 116),
-            Color32::from_rgb(58, 39, 24),
-        ), // Orange
-        (
-            Color32::from_rgb(249, 168, 212),
-            Color32::from_rgb(59, 30, 48),
-        ), // Pink
-        (
-            Color32::from_rgb(103, 232, 249),
-            Color32::from_rgb(20, 48, 56),
-        ), // Cyan
-        (
-            Color32::from_rgb(253, 224, 71),
-            Color32::from_rgb(54, 47, 21),
-        ), // Yellow
-        (
-            Color32::from_rgb(165, 180, 252),
-            Color32::from_rgb(33, 36, 68),
-        ), // Indigo
-    ];
-
-    const LIGHT_PALETTE: &[(Color32, Color32)] = &[
-        (
-            Color32::from_rgb(29, 78, 216),
-            Color32::from_rgb(219, 234, 254),
-        ),
-        (
-            Color32::from_rgb(109, 40, 217),
-            Color32::from_rgb(237, 233, 254),
-        ),
-        (
-            Color32::from_rgb(4, 120, 87),
-            Color32::from_rgb(209, 250, 229),
-        ),
-        (
-            Color32::from_rgb(194, 65, 12),
-            Color32::from_rgb(255, 237, 213),
-        ),
-        (
-            Color32::from_rgb(190, 24, 93),
-            Color32::from_rgb(252, 231, 243),
-        ),
-        (
-            Color32::from_rgb(14, 116, 144),
-            Color32::from_rgb(207, 250, 254),
-        ),
-        (
-            Color32::from_rgb(161, 98, 7),
-            Color32::from_rgb(254, 249, 195),
-        ),
-        (
-            Color32::from_rgb(67, 56, 202),
-            Color32::from_rgb(224, 231, 255),
-        ),
-    ];
-
-    let list = if is_dark { DARK_PALETTE } else { LIGHT_PALETTE };
-    list[(hash as usize) % list.len()]
 }
 
 pub fn apply_theme(ctx: &Context, theme: AppTheme) {

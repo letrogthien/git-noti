@@ -483,7 +483,7 @@ pub fn render_auth_view(
 
                         if can_cancel {
                             ui.add_space(10.0);
-                            if ui.button("← Back to Notifications").clicked() {
+                            if ui.button("← Back to Settings").clicked() {
                                 action = AuthViewAction::Cancel;
                             }
                         }

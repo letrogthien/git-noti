@@ -6,31 +6,72 @@ use uuid::Uuid;
 
 #[derive(Debug, Default)]
 pub struct SettingsActions {
-    pub close: bool,
+    pub hide_to_tray: bool,
+    pub sync_now: bool,
+    pub test_notification: bool,
     pub add_account: bool,
     pub remove_account: Option<Uuid>,
     pub config_changed: bool,
-    pub clear_snoozes: bool,
+    pub quit_app: bool,
 }
 
-pub fn render_settings(ui: &mut Ui, config: &mut AppConfig, palette: &Palette) -> SettingsActions {
+pub fn render_settings(
+    ui: &mut Ui,
+    config: &mut AppConfig,
+    unread_count: usize,
+    palette: &Palette,
+) -> SettingsActions {
     let mut actions = SettingsActions::default();
 
-    // Top bar
+    // Compact Top Bar
     egui::Frame::new()
         .fill(palette.bg_surface)
         .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("← Back").clicked() {
-                    actions.close = true;
-                }
                 ui.label(
-                    RichText::new("Settings")
-                        .size(15.5)
+                    RichText::new("GitNoti")
+                        .size(16.0)
                         .strong()
                         .color(palette.text_primary),
                 );
+                if unread_count > 0 {
+                    render_pill(
+                        ui,
+                        &format!("{} unread", unread_count),
+                        Color32::WHITE,
+                        palette.accent,
+                        10.5,
+                    );
+                } else {
+                    render_pill(
+                        ui,
+                        "Running in background",
+                        palette.success,
+                        palette.bg_elevated,
+                        10.5,
+                    );
+                }
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(
+                            Button::new(
+                                RichText::new("Hide to Tray")
+                                    .size(11.5)
+                                    .strong()
+                                    .color(palette.text_primary),
+                            )
+                            .fill(palette.bg_elevated)
+                            .stroke(Stroke::new(1.0_f32, palette.border_strong))
+                            .corner_radius(CornerRadius::same(7)),
+                        )
+                        .on_hover_text("Hide this window and keep running in the system tray")
+                        .clicked()
+                    {
+                        actions.hide_to_tray = true;
+                    }
+                });
             });
         });
 
@@ -40,6 +81,33 @@ pub fn render_settings(ui: &mut Ui, config: &mut AppConfig, palette: &Palette) -
         egui::Frame::new()
             .inner_margin(Margin::same(14))
             .show(ui, |ui| {
+                // Background Status Banner
+                egui::Frame::new()
+                    .fill(palette.accent_soft)
+                    .stroke(Stroke::new(1.0_f32, palette.accent))
+                    .corner_radius(CornerRadius::same(9))
+                    .inner_margin(Margin::symmetric(12, 9))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            RichText::new(
+                                "Notifications are delivered directly to your OS Notification Center & System Tray.",
+                            )
+                            .size(12.0)
+                            .strong()
+                            .color(palette.text_primary),
+                        );
+                        ui.label(
+                            RichText::new(
+                                "Closing this window hides GitNoti to the tray. Click any OS notification or tray item to open GitLab directly.",
+                            )
+                            .size(11.0)
+                            .color(palette.text_secondary),
+                        );
+                    });
+
+                ui.add_space(10.0);
+
                 // Section 1: Connected Accounts
                 section_card(ui, "GitLab Accounts", palette, |ui| {
                     if config.accounts.is_empty() {
@@ -130,15 +198,17 @@ pub fn render_settings(ui: &mut Ui, config: &mut AppConfig, palette: &Palette) -
 
                 ui.add_space(10.0);
 
-                // Section 2: Sync & Notifications
-                section_card(ui, "Sync & Notifications", palette, |ui| {
+                // Section 2: Background Sync & OS Notifications
+                section_card(ui, "OS Notifications & Sync", palette, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Polling interval:")
+                            RichText::new("Check every:")
                                 .size(12.5)
                                 .color(palette.text_secondary),
                         );
-                        for (secs, label) in [(30, "30s"), (60, "1m"), (120, "2m"), (300, "5m")] {
+                        for (secs, label) in
+                            [(15, "15s"), (30, "30s"), (60, "1m"), (120, "2m"), (300, "5m")]
+                        {
                             let active = config.poll_interval_secs == secs;
                             if ui.selectable_label(active, label).clicked() {
                                 config.poll_interval_secs = secs;
@@ -151,7 +221,7 @@ pub fn render_settings(ui: &mut Ui, config: &mut AppConfig, palette: &Palette) -
                     if ui
                         .checkbox(
                             &mut config.desktop_notifications,
-                            "Show native desktop notifications for new items",
+                            "Push native OS notifications when new GitLab items arrive",
                         )
                         .changed()
                     {
@@ -160,34 +230,27 @@ pub fn render_settings(ui: &mut Ui, config: &mut AppConfig, palette: &Palette) -
                     if ui
                         .checkbox(
                             &mut config.do_not_disturb,
-                            "Do Not Disturb (pause desktop popups)",
+                            "Do Not Disturb (pause OS popups while keeping tray synced)",
                         )
                         .changed()
                     {
                         actions.config_changed = true;
                     }
 
-                    if !config.snoozed_until.is_empty() {
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} snoozed notification(s)",
-                                    config.snoozed_until.len()
-                                ))
-                                .size(12.0)
-                                .color(palette.text_muted),
-                            );
-                            if ui.small_button("Unsnooze all").clicked() {
-                                actions.clear_snoozes = true;
-                            }
-                        });
-                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("🔔 Test Notification").clicked() {
+                            actions.test_notification = true;
+                        }
+                        if ui.button("↻ Sync Now").clicked() {
+                            actions.sync_now = true;
+                        }
+                    });
                 });
 
                 ui.add_space(10.0);
 
-                // Section 3: Appearance
+                // Section 3: Appearance & Quit
                 section_card(ui, "Appearance", palette, |ui| {
                     ui.horizontal(|ui| {
                         if ui
@@ -204,28 +267,24 @@ pub fn render_settings(ui: &mut Ui, config: &mut AppConfig, palette: &Palette) -
                             config.theme = AppTheme::Light;
                             actions.config_changed = true;
                         }
-                    });
-                });
 
-                ui.add_space(10.0);
-
-                // Section 4: Keyboard Shortcuts
-                section_card(ui, "Keyboard Shortcuts", palette, |ui| {
-                    let shortcuts = [
-                        ("j / k  or  ↑ / ↓", "Navigate notifications"),
-                        ("Enter  or  o", "Open in browser (direct mention link)"),
-                        ("d", "Mark selected notification as done"),
-                        ("p", "Pin / unpin selected notification"),
-                        ("/", "Focus search bar"),
-                        ("Ctrl + R", "Sync notifications now"),
-                        ("Esc", "Clear search / deselect"),
-                    ];
-                    for (key, desc) in shortcuts {
-                        ui.horizontal(|ui| {
-                            render_pill(ui, key, palette.accent_text, palette.bg_elevated, 10.5);
-                            ui.label(RichText::new(desc).size(12.0).color(palette.text_secondary));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    Button::new(
+                                        RichText::new("Quit GitNoti")
+                                            .size(11.5)
+                                            .color(palette.danger),
+                                    )
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::new(1.0_f32, palette.border_subtle)),
+                                )
+                                .clicked()
+                            {
+                                actions.quit_app = true;
+                            }
                         });
-                    }
+                    });
                 });
             });
     });

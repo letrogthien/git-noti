@@ -103,23 +103,7 @@ pub struct GitLabTarget {
     #[serde(default)]
     pub iid: u64,
     #[serde(default)]
-    pub project_id: Option<u64>,
-    #[serde(default)]
     pub title: String,
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub state: Option<String>,
-    #[serde(default)]
-    pub web_url: Option<String>,
-    #[serde(default)]
-    pub labels: Vec<String>,
-    #[serde(default)]
-    pub source_branch: Option<String>,
-    #[serde(default)]
-    pub target_branch: Option<String>,
-    #[serde(default)]
-    pub draft: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,33 +111,27 @@ pub struct GitLabTodo {
     pub id: u64,
     pub project: GitLabProject,
     pub author: GitLabUser,
-    /// e.g. "assigned", "mentioned", "directly_addressed", "review_requested",
-    /// "build_failed", "marked", "approval_required", "unmergeable", "merge_train_removed"
     pub action_name: String,
-    /// "Issue", "MergeRequest", "Epic", "DesignManagement::Design", etc.
     pub target_type: String,
     pub target: GitLabTarget,
     /// Direct URL to the exact issue, MR, or `#note_123` anchor!
     pub target_url: String,
     #[serde(default)]
     pub body: String,
-    /// "pending" or "done"
     pub state: String,
     pub created_at: DateTime<Utc>,
-    #[serde(default)]
-    pub updated_at: Option<DateTime<Utc>>,
 }
 
 /// App-level notification item combining a GitLabTodo with its source Account
 #[derive(Debug, Clone)]
 pub struct NotificationItem {
     pub account_id: Uuid,
+    #[allow(dead_code)]
     pub account_domain: String,
     pub todo: GitLabTodo,
 }
 
 impl NotificationItem {
-    /// Unique composite key across multiple GitLab accounts/instances
     pub fn key(&self) -> String {
         format!("{}:{}", self.account_id, self.todo.id)
     }
@@ -232,54 +210,6 @@ impl NotificationReason {
             Self::Other => "Update",
         }
     }
-
-    pub fn is_mention(&self) -> bool {
-        matches!(self, Self::Mentioned | Self::DirectlyAddressed)
-    }
-
-    pub fn is_review(&self) -> bool {
-        matches!(self, Self::ReviewRequested | Self::ApprovalRequired)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum FilterTab {
-    #[default]
-    All,
-    Assigned,
-    Mentioned,
-    Review,
-    Pinned,
-}
-
-impl FilterTab {
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::All => "All",
-            Self::Assigned => "Assigned",
-            Self::Mentioned => "Mentions",
-            Self::Review => "Reviews",
-            Self::Pinned => "Pinned",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum SortOrder {
-    #[default]
-    NewestFirst,
-    OldestFirst,
-    ByProject,
-}
-
-impl SortOrder {
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::NewestFirst => "Newest",
-            Self::OldestFirst => "Oldest",
-            Self::ByProject => "Project",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -289,57 +219,7 @@ pub enum AppTheme {
     Light,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SnoozeDuration {
-    FifteenMinutes,
-    OneHour,
-    ThreeHours,
-    UntilTomorrow,
-}
-
-impl SnoozeDuration {
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::FifteenMinutes => "15 min",
-            Self::OneHour => "1 hour",
-            Self::ThreeHours => "3 hours",
-            Self::UntilTomorrow => "Tomorrow",
-        }
-    }
-
-    pub fn until(&self) -> DateTime<Utc> {
-        let now = Utc::now();
-        match self {
-            Self::FifteenMinutes => now + chrono::Duration::minutes(15),
-            Self::OneHour => now + chrono::Duration::hours(1),
-            Self::ThreeHours => now + chrono::Duration::hours(3),
-            Self::UntilTomorrow => now + chrono::Duration::hours(24),
-        }
-    }
-}
-
-/// Formats a timestamp into a compact, scannable relative time string (e.g. "now", "4m", "2h", "3d")
-pub fn format_relative_time(dt: DateTime<Utc>) -> String {
-    let diff = Utc::now().signed_duration_since(dt);
-    let secs = diff.num_seconds();
-    if secs < 45 {
-        "now".to_string()
-    } else if secs < 3600 {
-        format!("{}m", secs / 60)
-    } else if secs < 86_400 {
-        format!("{}h", secs / 3600)
-    } else if secs < 86_400 * 30 {
-        format!("{}d", secs / 86_400)
-    } else {
-        dt.format("%b %d").to_string()
-    }
-}
-
 /// Normalize a user-entered GitLab domain into `(base_url, display_domain)`.
-/// Examples:
-/// - `gitlab.com` -> `("https://gitlab.com", "gitlab.com")`
-/// - `https://git.company.com/` -> `("https://git.company.com", "git.company.com")`
-/// - `http://localhost:8080` -> `("http://localhost:8080", "localhost:8080")`
 pub fn normalize_gitlab_domain(input: &str) -> Result<(String, String), String> {
     let trimmed = input.trim().trim_end_matches('/');
     if trimmed.is_empty() {

@@ -4,8 +4,8 @@
 
 # GitNoti
 
-**A fast, ultra-clean desktop notification client for GitLab.**  
-Built in pure Rust for **Linux** and **Windows** — supports `gitlab.com` and self-hosted GitLab instances.
+**Zero-clutter background GitLab notification daemon for Linux & Windows.**  
+Built in pure Rust — delivers GitLab notifications directly to your **OS Notification Center** and **System Tray** (`gitlab.com` & self-hosted).
 
 [![CI](https://github.com/letrogthien/git-noti/actions/workflows/ci.yml/badge.svg)](https://github.com/letrogthien/git-noti/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/letrogthien/git-noti?color=fc6d26)](https://github.com/letrogthien/git-noti/releases)
@@ -16,20 +16,25 @@ Built in pure Rust for **Linux** and **Windows** — supports `gitlab.com` and s
 
 ---
 
-## Why GitNoti?
+## How GitNoti Works
 
-GitLab's web UI buries mentions, assignments, and review requests behind browser tabs and noisy emails. **GitNoti** stays quietly in your system tray, delivers crisp desktop alerts with **clear project context**, and shows a calm, scannable **title-only notification feed** — click any title to jump straight to the exact GitLab issue, MR, or `#note_xxxx` mention in your browser.
+**GitNoti** has **no permanent window cluttering your desktop**:
+
+1. **First Launch**: Opens a compact setup window so you can enter your GitLab domain (`gitlab.com` or self-hosted) and connect via **OAuth 2.0 (PKCE)** or **Personal Access Token**.
+2. **Background Tray Daemon**: Once connected, GitNoti starts silently in your **System Tray** (and closing the Settings window hides it to the tray instead of quitting).
+3. **OS Notification Center as the UI**: Whenever you're assigned, mentioned, or requested for review, GitNoti pushes a native OS notification showing `[group/project] Reason · !iid` + `Title` + `@author`:
+   - **Click the OS notification** (Linux) to jump straight to the exact GitLab `#note_xxxx` mention in your browser.
+   - **Click "Mark Done"** right inside the OS notification (Linux) to dismiss it on GitLab without opening any window.
+4. **System Tray Quick Menu**: Right-click (or click) the tray icon to see your latest unread items (`[project] !865 Title` — 1 click opens in browser), **Sync Now**, **Mark All Done**, **Test Notification**, **Do Not Disturb**, or open **Settings & Accounts**.
 
 ## Features
 
-- **Domain-First GitLab OAuth 2.0 (PKCE)** — Enter any GitLab domain (`gitlab.com` or `git.yourcompany.com`) before authenticating via a local loopback callback (`127.0.0.1:42819/callback`) with automatic token refresh. Personal Access Token (PAT) login is also supported.
-- **Multi-Account & Multi-Instance** — Monitor personal `gitlab.com` and self-hosted company GitLab accounts side by side.
-- **Project-First Clarity** — Every notification card and OS toast displays a deterministic color-coded **project badge** (`group/project`), target reference (`#412`, `!865`), and reason pill (`Assigned`, `Mentioned`, `Direct @`, `Review`, `Pipeline`, `Conflict`).
-- **Title-Only, Zero Clutter** — Compact, high-signal notification cards showing only what matters: project, reason, title, author, and time.
-- **Direct Mention Links** — Click any title (or press `Enter` / `o`) to open GitLab straight to the exact `#note_xxxx` mention anchor, or copy the link in one click.
-- **Ergonomic Triage** — Filter by category (`All`, `Assigned`, `Mentions`, `Reviews`, `Pinned`) or **Project**, instant fuzzy search (`/`), **Pin**, **Snooze** (`15m`, `1h`, `3h`, `Tomorrow`), **Mark Done**, and **Mark All Done**.
-- **Native System Tray & OS Notifications** — Native Linux StatusNotifierItem (Wayland/X11, no GTK conflict) and Windows Tray icon, plus native desktop alerts with **Do Not Disturb** toggle.
-- **Obsidian Dark & Porcelain Light Themes** — Carefully tuned contrast, spacing, and typography.
+- **Domain-First GitLab OAuth 2.0 (PKCE)** — Enter any GitLab domain (`gitlab.com` or `git.yourcompany.com`) before authenticating via local loopback callback (`127.0.0.1:42819/callback`) with automatic token refresh. Personal Access Token (PAT) login is also supported.
+- **Multi-Account & Multi-Instance** — Monitor personal `gitlab.com` and self-hosted company GitLab accounts simultaneously.
+- **Native OS Notifications & Actions** — Freedesktop D-Bus notifications on Linux (with click-to-open & **Mark Done** action button) and native Toast notifications on Windows.
+- **Always-On System Tray** — Live unread count + clickable unread notification list right in the Linux StatusNotifierItem (`ksni`) tray menu and native Windows tray (`tray-icon`).
+- **Silent Background Startup** — Starts hidden in the tray once an account is connected; closing the Settings window hides back to tray.
+- **Configurable Polling & Do Not Disturb** — Choose `15s`, `30s`, `1m`, `2m`, or `5m` polling intervals, pause alerts with Do Not Disturb, and verify alerts anytime with **Test Notification**.
 
 ## Installation
 
@@ -66,41 +71,25 @@ cargo run
    - **Scopes**: `api`, `read_user`
 4. Copy the generated **Application ID**, paste it into GitNoti, and click **Continue with GitLab OAuth ↗**.
 
-Prefer not to create an OAuth app? Switch to the **Personal Access Token** tab and create a token with `api` and `read_user` scopes in one click.
-
-## Keyboard Shortcuts
-
-| Shortcut | Action |
-| :--- | :--- |
-| `j` / `k` or `↑` / `↓` | Navigate notifications |
-| `Enter` or `o` | Open direct mention link in browser |
-| `d` | Mark selected notification as done |
-| `p` | Pin / unpin selected notification |
-| `/` | Focus search bar |
-| `Ctrl + R` | Sync notifications now |
-| `Esc` | Clear search / deselect |
-
 ## Project Structure
 
 ```text
 src/
-├── main.rs            # Entry point, window viewport & embedded vector-rendered icon
-├── app.rs             # Application state, Tokio async bridge, polling & keyboard shortcuts
-├── config.rs          # Persistent configuration (accounts, polling, theme, DND, pins, snoozes)
+├── main.rs            # Entry point, silent tray startup when accounts exist
+├── app.rs             # Always-on Tokio background polling daemon + on-demand Settings/OAuth window
+├── config.rs          # Persistent configuration (accounts, polling interval, DND, theme)
 ├── storage.rs         # Atomic local config persistence (0600 permissions on Unix)
 ├── models.rs          # GitLab domain models & domain normalizer
-├── notify.rs          # Cross-platform native desktop notifications (Linux D-Bus / Windows Toast)
-├── tray.rs            # Cross-platform system tray (Linux ksni / Windows tray-icon)
+├── notify.rs          # Native OS notifications with interactive Linux actions (Open / Mark Done)
+├── tray.rs            # Cross-platform system tray with live unread notification entries
 ├── gitlab/
 │   ├── auth.rs        # Domain-first OAuth 2.0 PKCE loopback server, token refresh & PAT auth
 │   ├── client.rs      # Async GitLab API v4 client (todos, mark done, current user)
 │   └── error.rs       # Typed GitLab API & OAuth errors
 └── ui/
-    ├── theme.rs       # Obsidian Dark & Porcelain Light palettes + deterministic project badges
-    ├── auth_view.rs   # Domain-first OAuth & PAT onboarding view
-    ├── header.rs      # Top bar, search, filter tabs, project filter & sort controls
-    ├── list.rs        # Compact title-only notification feed with quick triage actions
-    └── settings.rs    # Accounts, polling, DND, theme & shortcuts settings
+    ├── theme.rs       # Obsidian Dark & Porcelain Light palettes
+    ├── auth_view.rs   # On-demand Domain-first OAuth & PAT setup view
+    └── settings.rs    # On-demand Settings, Accounts, Test Notification & Hide-to-Tray view
 ```
 
 ## Contributing

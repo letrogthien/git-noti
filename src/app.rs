@@ -1,45 +1,42 @@
 use crate::config::AppConfig;
 use crate::gitlab::auth::{authenticate_with_pat, refresh_oauth_token, run_oauth_pkce_flow};
 use crate::gitlab::client::GitLabClient;
-use crate::models::{
-    format_relative_time, normalize_gitlab_domain, Account, AppTheme, FilterTab, NotificationItem,
-    SortOrder,
-};
-use crate::notify::send_desktop_notification;
+use crate::models::{normalize_gitlab_domain, Account, AppTheme, NotificationItem};
+use crate::notify::{send_desktop_notification, send_test_notification, NotiAction};
 use crate::storage::{load_config, save_config};
-use crate::tray::{TrayCommand, TrayHandle};
+use crate::tray::{TrayCommand, TrayHandle, TrayNotificationEntry};
 use crate::ui::auth_view::{render_auth_view, AuthFormState, AuthViewAction};
-use crate::ui::header::render_header;
-use crate::ui::list::render_notification_list;
 use crate::ui::settings::render_settings;
 use crate::ui::theme::{apply_theme, Palette};
-use chrono::{DateTime, Utc};
 use egui::{Color32, Context, Margin, RichText, Stroke};
-use std::collections::{BTreeSet, HashSet};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::collections::HashSet;
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc, Mutex,
+};
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
+use tokio::sync::mpsc::{self as tokio_mpsc, UnboundedReceiver, UnboundedSender};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveView {
-    Feed,
-    Auth,
     Settings,
+    Auth,
 }
 
-enum AppEvent {
+enum DaemonCommand {
+    SyncNow,
+    ConfigUpdated,
+}
+
+enum UiEvent {
     AuthSucceeded {
         account: Box<Account>,
         saved_client_id: Option<(String, String)>,
     },
     AuthFailed(String),
-    TodosFetched {
-        items: Vec<NotificationItem>,
-        refreshed_accounts: Vec<Account>,
-        errors: Vec<String>,
-    },
-    TodoMarkedDone(Result<String, String>),
-    AllMarkedDone(Result<(), String>),
+    ShowSettings,
+    Toast(String, bool),
 }
 
 struct ToastMessage {
@@ -50,82 +47,75 @@ struct ToastMessage {
 
 pub struct GitNotiApp {
     rt: Runtime,
-    config: AppConfig,
+    shared_config: Arc<Mutex<AppConfig>>,
+    unread_count: Arc<AtomicUsize>,
+    should_quit: Arc<AtomicBool>,
+
     view: ActiveView,
     auth_form: AuthFormState,
-
-    items: Vec<NotificationItem>,
-    known_keys: HashSet<String>,
-    has_completed_initial_sync: bool,
-
-    is_syncing: bool,
-    last_sync_at: Option<DateTime<Utc>>,
-    next_poll_at: Instant,
-
-    search_query: String,
-    focus_search_next: bool,
-    active_tab: FilterTab,
-    selected_project: Option<String>,
-    selected_key: Option<String>,
-
     toast: Option<ToastMessage>,
     theme_applied: Option<AppTheme>,
 
-    ev_tx: Sender<AppEvent>,
-    ev_rx: Receiver<AppEvent>,
-    tray_rx: Receiver<TrayCommand>,
-    tray_handle: TrayHandle,
+    daemon_tx: UnboundedSender<DaemonCommand>,
+    ui_tx: std::sync::mpsc::Sender<UiEvent>,
+    ui_rx: std::sync::mpsc::Receiver<UiEvent>,
+    _tray_handle: Arc<TrayHandle>,
 }
 
 impl GitNotiApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config = load_config();
-        apply_theme(&cc.egui_ctx, config.theme);
+        let initial_theme = config.theme;
+        let has_accounts = !config.accounts.is_empty();
+        apply_theme(&cc.egui_ctx, initial_theme);
 
         let rt = Runtime::new().expect("Failed to initialize Tokio runtime");
-        let (ev_tx, ev_rx) = mpsc::channel();
-        let (tray_tx, tray_rx) = mpsc::channel();
-        let tray_handle = TrayHandle::spawn(tray_tx);
+        let shared_config = Arc::new(Mutex::new(config));
+        let unread_count = Arc::new(AtomicUsize::new(0));
+        let should_quit = Arc::new(AtomicBool::new(false));
 
-        let initial_view = if config.accounts.is_empty() {
-            ActiveView::Auth
+        let (daemon_tx, daemon_rx) = tokio_mpsc::unbounded_channel();
+        let (tray_tx, tray_rx) = tokio_mpsc::unbounded_channel();
+        let (noti_tx, noti_rx) = tokio_mpsc::unbounded_channel();
+        let (ui_tx, ui_rx) = std::sync::mpsc::channel();
+
+        let tray_handle = Arc::new(TrayHandle::spawn(tray_tx));
+
+        // Spawn the always-on background engine on Tokio so polling, OS notifications,
+        // notification clicks ("Mark Done" / "Open"), and System Tray commands keep
+        // working even when the window is hidden (`Visible(false)`).
+        rt.spawn(run_background_daemon(
+            Arc::clone(&shared_config),
+            Arc::clone(&unread_count),
+            Arc::clone(&should_quit),
+            Arc::clone(&tray_handle),
+            cc.egui_ctx.clone(),
+            ui_tx.clone(),
+            noti_tx,
+            daemon_rx,
+            tray_rx,
+            noti_rx,
+        ));
+
+        let initial_view = if has_accounts {
+            ActiveView::Settings
         } else {
-            ActiveView::Feed
+            ActiveView::Auth
         };
 
-        let mut app = Self {
+        Self {
             rt,
-            theme_applied: Some(config.theme),
-            config,
+            shared_config,
+            unread_count,
+            should_quit,
             view: initial_view,
             auth_form: AuthFormState::with_default_domain(),
-            items: Vec::new(),
-            known_keys: HashSet::new(),
-            has_completed_initial_sync: false,
-            is_syncing: false,
-            last_sync_at: None,
-            next_poll_at: Instant::now() + Duration::from_secs(60),
-            search_query: String::new(),
-            focus_search_next: false,
-            active_tab: FilterTab::All,
-            selected_project: None,
-            selected_key: None,
             toast: None,
-            ev_tx,
-            ev_rx,
-            tray_rx,
-            tray_handle,
-        };
-
-        if !app.config.accounts.is_empty() {
-            app.trigger_sync(&cc.egui_ctx);
-        }
-        app
-    }
-
-    fn persist_config(&mut self) {
-        if let Err(e) = save_config(&self.config) {
-            self.show_toast(format!("Could not save settings: {}", e), true);
+            theme_applied: Some(initial_theme),
+            daemon_tx,
+            ui_tx,
+            ui_rx,
+            _tray_handle: tray_handle,
         }
     }
 
@@ -137,155 +127,26 @@ impl GitNotiApp {
         });
     }
 
-    fn trigger_sync(&mut self, ctx: &Context) {
-        if self.is_syncing {
-            return;
-        }
-        let enabled_accounts: Vec<Account> = self
-            .config
-            .accounts
-            .iter()
-            .filter(|a| a.enabled)
-            .cloned()
-            .collect();
+    fn hide_to_tray(ctx: &Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+}
 
-        self.next_poll_at = Instant::now() + Duration::from_secs(self.config.poll_interval_secs);
-
-        if enabled_accounts.is_empty() {
-            self.items.clear();
-            self.tray_handle.update_state(0, self.config.do_not_disturb);
+impl eframe::App for GitNotiApp {
+    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        // Intercept window Close (×) -> hide to system tray instead of quitting!
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.should_quit.load(Ordering::Relaxed)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            Self::hide_to_tray(ctx);
             return;
         }
 
-        self.is_syncing = true;
-        let tx = self.ev_tx.clone();
-        let ctx_clone = ctx.clone();
-
-        self.rt.spawn(async move {
-            let mut all_items = Vec::new();
-            let mut refreshed = Vec::new();
-            let mut errors = Vec::new();
-
-            for mut acc in enabled_accounts {
-                // Auto-refresh OAuth token if expiring soon
-                if acc.needs_token_refresh() {
-                    if let Ok(updated) = refresh_oauth_token(&acc).await {
-                        acc = updated.clone();
-                        refreshed.push(updated);
-                    }
-                }
-
-                let client = GitLabClient::from_account(&acc);
-                match client.list_pending_todos().await {
-                    Ok(todos) => {
-                        for todo in todos {
-                            all_items.push(NotificationItem {
-                                account_id: acc.id,
-                                account_domain: acc.domain.clone(),
-                                todo,
-                            });
-                        }
-                    }
-                    Err(e) => {
-                        errors.push(format!("{} (@{}): {}", acc.domain, acc.username, e));
-                    }
-                }
-            }
-
-            let _ = tx.send(AppEvent::TodosFetched {
-                items: all_items,
-                refreshed_accounts: refreshed,
-                errors,
-            });
-            ctx_clone.request_repaint();
-        });
-    }
-
-    fn mark_done(&mut self, key: &str, ctx: &Context) {
-        let Some(item) = self.items.iter().find(|i| i.key() == key).cloned() else {
-            return;
-        };
-        let Some(account) = self
-            .config
-            .accounts
-            .iter()
-            .find(|a| a.id == item.account_id)
-            .cloned()
-        else {
-            return;
-        };
-
-        // Optimistic UI removal
-        self.items.retain(|i| i.key() != key);
-        if self.selected_key.as_deref() == Some(key) {
-            self.selected_key = None;
-        }
-        self.tray_handle
-            .update_state(self.active_unread_count(), self.config.do_not_disturb);
-
-        let tx = self.ev_tx.clone();
-        let ctx_clone = ctx.clone();
-        let key_owned = key.to_string();
-        let todo_id = item.todo.id;
-
-        self.rt.spawn(async move {
-            let client = GitLabClient::from_account(&account);
-            let res = client
-                .mark_todo_done(todo_id)
-                .await
-                .map(|_| key_owned)
-                .map_err(|e| e.to_string());
-            let _ = tx.send(AppEvent::TodoMarkedDone(res));
-            ctx_clone.request_repaint();
-        });
-    }
-
-    fn mark_all_done(&mut self, ctx: &Context) {
-        let enabled_accounts: Vec<Account> = self
-            .config
-            .accounts
-            .iter()
-            .filter(|a| a.enabled)
-            .cloned()
-            .collect();
-        if enabled_accounts.is_empty() {
-            return;
-        }
-
-        self.items.clear();
-        self.selected_key = None;
-        self.tray_handle.update_state(0, self.config.do_not_disturb);
-
-        let tx = self.ev_tx.clone();
-        let ctx_clone = ctx.clone();
-        self.rt.spawn(async move {
-            let mut last_err = None;
-            for acc in enabled_accounts {
-                let client = GitLabClient::from_account(&acc);
-                if let Err(e) = client.mark_all_todos_done().await {
-                    last_err = Some(e.to_string());
-                }
-            }
-            let res = match last_err {
-                Some(e) => Err(e),
-                None => Ok(()),
-            };
-            let _ = tx.send(AppEvent::AllMarkedDone(res));
-            ctx_clone.request_repaint();
-        });
-    }
-
-    fn active_unread_count(&self) -> usize {
-        self.items
-            .iter()
-            .filter(|i| !self.config.is_snoozed(&i.key()))
-            .count()
-    }
-
-    fn process_events(&mut self, ctx: &Context) {
-        while let Ok(ev) = self.ev_rx.try_recv() {
+        // Drain UI events from background tasks
+        while let Ok(ev) = self.ui_rx.try_recv() {
             match ev {
-                AppEvent::AuthSucceeded {
+                UiEvent::AuthSucceeded {
                     account,
                     saved_client_id,
                 } => {
@@ -293,239 +154,57 @@ impl GitNotiApp {
                     self.auth_form.error_message = None;
                     self.auth_form.pat_input.clear();
 
-                    if let Some((dom, cid)) = saved_client_id {
-                        self.config.saved_oauth_clients.insert(dom, cid);
-                    }
-
-                    // Replace existing account with same domain + user_id if re-authenticating
-                    let account = *account;
-                    self.config
-                        .accounts
-                        .retain(|a| !(a.domain == account.domain && a.user_id == account.user_id));
                     let welcome = format!("Connected @{} ({})", account.username, account.domain);
-                    self.config.accounts.push(account);
-                    self.persist_config();
+                    {
+                        let mut cfg = self.shared_config.lock().unwrap();
+                        if let Some((dom, cid)) = saved_client_id {
+                            cfg.saved_oauth_clients.insert(dom, cid);
+                        }
+                        cfg.accounts.retain(|a| {
+                            !(a.domain == account.domain && a.user_id == account.user_id)
+                        });
+                        cfg.accounts.push(*account);
+                        let _ = save_config(&cfg);
+                    }
+                    let _ = self.daemon_tx.send(DaemonCommand::ConfigUpdated);
+                    let _ = self.daemon_tx.send(DaemonCommand::SyncNow);
 
-                    self.view = ActiveView::Feed;
-                    self.show_toast(welcome, false);
-                    self.trigger_sync(ctx);
+                    self.view = ActiveView::Settings;
+                    self.show_toast(format!("{} — Running in tray!", welcome), false);
                 }
-                AppEvent::AuthFailed(err) => {
+                UiEvent::AuthFailed(err) => {
                     self.auth_form.in_progress = false;
                     self.auth_form.status_message = None;
                     self.auth_form.error_message = Some(err);
                 }
-                AppEvent::TodosFetched {
-                    items,
-                    refreshed_accounts,
-                    errors,
-                } => {
-                    self.is_syncing = false;
-                    self.last_sync_at = Some(Utc::now());
-
-                    if !refreshed_accounts.is_empty() {
-                        for updated in refreshed_accounts {
-                            if let Some(slot) =
-                                self.config.accounts.iter_mut().find(|a| a.id == updated.id)
-                            {
-                                *slot = updated;
-                            }
-                        }
-                        self.persist_config();
-                    }
-
-                    // Detect newly arrived notifications (never spam on initial startup)
-                    let mut newly_arrived = Vec::new();
-                    for item in &items {
-                        let key = item.key();
-                        if self.has_completed_initial_sync
-                            && !self.known_keys.contains(&key)
-                            && !self.config.is_snoozed(&key)
-                        {
-                            newly_arrived.push(item.clone());
-                        }
-                        self.known_keys.insert(key);
-                    }
-                    self.has_completed_initial_sync = true;
-
-                    if self.config.desktop_notifications && !self.config.do_not_disturb {
-                        for new_item in newly_arrived.iter().take(4) {
-                            send_desktop_notification(new_item);
-                        }
-                    }
-
-                    self.items = items;
-                    self.tray_handle
-                        .update_state(self.active_unread_count(), self.config.do_not_disturb);
-
-                    if let Some(first_err) = errors.first() {
-                        self.show_toast(first_err.clone(), true);
-                    }
+                UiEvent::ShowSettings => {
+                    let has_accounts = !self.shared_config.lock().unwrap().accounts.is_empty();
+                    self.view = if has_accounts {
+                        ActiveView::Settings
+                    } else {
+                        ActiveView::Auth
+                    };
                 }
-                AppEvent::TodoMarkedDone(res) => match res {
-                    Ok(_) => self.show_toast("Marked as done", false),
-                    Err(e) => {
-                        self.show_toast(format!("Failed to mark done: {}", e), true);
-                        self.trigger_sync(ctx);
-                    }
-                },
-                AppEvent::AllMarkedDone(res) => match res {
-                    Ok(()) => self.show_toast("All notifications marked as done", false),
-                    Err(e) => {
-                        self.show_toast(format!("Failed to mark all done: {}", e), true);
-                        self.trigger_sync(ctx);
-                    }
-                },
-            }
-        }
-
-        // System tray commands
-        while let Ok(cmd) = self.tray_rx.try_recv() {
-            match cmd {
-                TrayCommand::ShowWindow => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                }
-                TrayCommand::RefreshNow => {
-                    self.trigger_sync(ctx);
-                }
-                TrayCommand::ToggleDnd => {
-                    self.config.do_not_disturb = !self.config.do_not_disturb;
-                    self.persist_config();
-                    self.tray_handle
-                        .update_state(self.active_unread_count(), self.config.do_not_disturb);
-                }
-                TrayCommand::Quit => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                UiEvent::Toast(msg, is_err) => {
+                    self.show_toast(msg, is_err);
                 }
             }
         }
-    }
 
-    fn handle_keyboard_shortcuts(&mut self, ctx: &Context, visible_keys: &[String]) {
-        if self.view != ActiveView::Feed {
-            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.config.accounts.is_empty() {
-                self.view = ActiveView::Feed;
-            }
-            return;
-        }
-
-        // Ctrl+R works anywhere
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::R)) {
-            self.trigger_sync(ctx);
-            return;
-        }
-
-        // Don't hijack single-letter keys while typing inside a text box
-        if ctx.wants_keyboard_input() {
-            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                ctx.memory_mut(|m| m.surrender_focus(egui::Id::NULL));
-            }
-            return;
-        }
-
-        let nav_down =
-            ctx.input(|i| i.key_pressed(egui::Key::J) || i.key_pressed(egui::Key::ArrowDown));
-        let nav_up =
-            ctx.input(|i| i.key_pressed(egui::Key::K) || i.key_pressed(egui::Key::ArrowUp));
-        let open_key =
-            ctx.input(|i| i.key_pressed(egui::Key::O) || i.key_pressed(egui::Key::Enter));
-        let done_key = ctx.input(|i| i.key_pressed(egui::Key::D));
-        let pin_key = ctx.input(|i| i.key_pressed(egui::Key::P));
-        let slash_key = ctx.input(|i| i.key_pressed(egui::Key::Slash));
-        let esc_key = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-
-        if slash_key {
-            self.focus_search_next = true;
-            return;
-        }
-
-        if esc_key {
-            if !self.search_query.is_empty() {
-                self.search_query.clear();
-            } else {
-                self.selected_key = None;
-            }
-            return;
-        }
-
-        if visible_keys.is_empty() {
-            return;
-        }
-
-        let current_idx = self
-            .selected_key
-            .as_deref()
-            .and_then(|k| visible_keys.iter().position(|vk| vk == k));
-
-        if nav_down {
-            let next = match current_idx {
-                Some(idx) => (idx + 1).min(visible_keys.len() - 1),
-                None => 0,
-            };
-            self.selected_key = Some(visible_keys[next].clone());
-        } else if nav_up {
-            let prev = match current_idx {
-                Some(idx) => idx.saturating_sub(1),
-                None => 0,
-            };
-            self.selected_key = Some(visible_keys[prev].clone());
-        } else if let Some(sel) = self.selected_key.clone() {
-            if open_key {
-                if let Some(item) = self.items.iter().find(|i| i.key() == sel) {
-                    let _ = open::that(&item.todo.target_url);
-                }
-            } else if done_key {
-                self.mark_done(&sel, ctx);
-            } else if pin_key {
-                self.toggle_pin(&sel);
-            }
-        }
-    }
-
-    fn toggle_pin(&mut self, key: &str) {
-        if self.config.pinned_keys.contains(key) {
-            self.config.pinned_keys.remove(key);
-        } else {
-            self.config.pinned_keys.insert(key.to_string());
-        }
-        self.persist_config();
-    }
-}
-
-impl eframe::App for GitNotiApp {
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
-        // Apply theme if changed
-        if self.theme_applied != Some(self.config.theme) {
-            apply_theme(ctx, self.config.theme);
-            self.theme_applied = Some(self.config.theme);
-        }
-
-        // Expire snoozed items & toasts
-        if self.config.prune_expired_snoozes() {
-            self.persist_config();
-        }
         if let Some(toast) = &self.toast {
             if Instant::now() >= toast.expires_at {
                 self.toast = None;
             }
         }
 
-        // Background polling tick
-        if !self.config.accounts.is_empty() && Instant::now() >= self.next_poll_at {
-            self.trigger_sync(ctx);
+        let current_theme = self.shared_config.lock().unwrap().theme;
+        if self.theme_applied != Some(current_theme) {
+            apply_theme(ctx, current_theme);
+            self.theme_applied = Some(current_theme);
         }
 
-        self.process_events(ctx);
+        let palette = Palette::for_theme(current_theme);
 
-        // Keep periodic wakeups for background polling & tray commands
-        ctx.request_repaint_after(Duration::from_secs(2));
-
-        let palette = Palette::for_theme(self.config.theme);
-        let is_dark = self.config.theme == AppTheme::Dark;
-
-        // Bottom Toast Bar (when present)
         if let Some(toast) = &self.toast {
             egui::TopBottomPanel::bottom("toast_bar")
                 .frame(
@@ -562,18 +241,21 @@ impl eframe::App for GitNotiApp {
             .frame(egui::Frame::new().fill(palette.bg_canvas))
             .show(ctx, |ui| match self.view {
                 ActiveView::Auth => {
-                    let can_cancel = !self.config.accounts.is_empty();
+                    let (can_cancel, saved_clients) = {
+                        let cfg = self.shared_config.lock().unwrap();
+                        (!cfg.accounts.is_empty(), cfg.saved_oauth_clients.clone())
+                    };
                     let act = render_auth_view(
                         ui,
                         &mut self.auth_form,
                         &palette,
                         can_cancel,
-                        &self.config.saved_oauth_clients,
+                        &saved_clients,
                     );
                     match act {
                         AuthViewAction::None => {}
                         AuthViewAction::Cancel => {
-                            self.view = ActiveView::Feed;
+                            self.view = ActiveView::Settings;
                         }
                         AuthViewAction::StartOAuth {
                             domain,
@@ -588,7 +270,7 @@ impl eframe::App for GitNotiApp {
                             let saved_pair = normalize_gitlab_domain(&domain)
                                 .ok()
                                 .map(|(_, norm)| (norm, client_id.trim().to_string()));
-                            let tx = self.ev_tx.clone();
+                            let tx = self.ui_tx.clone();
                             let ctx_clone = ctx.clone();
 
                             self.rt.spawn(async move {
@@ -600,13 +282,13 @@ impl eframe::App for GitNotiApp {
                                 .await
                                 {
                                     Ok(account) => {
-                                        let _ = tx.send(AppEvent::AuthSucceeded {
+                                        let _ = tx.send(UiEvent::AuthSucceeded {
                                             account: Box::new(account),
                                             saved_client_id: saved_pair,
                                         });
                                     }
                                     Err(e) => {
-                                        let _ = tx.send(AppEvent::AuthFailed(e.to_string()));
+                                        let _ = tx.send(UiEvent::AuthFailed(e.to_string()));
                                     }
                                 }
                                 ctx_clone.request_repaint();
@@ -617,19 +299,19 @@ impl eframe::App for GitNotiApp {
                             self.auth_form.error_message = None;
                             self.auth_form.status_message =
                                 Some("Verifying token with GitLab…".into());
-                            let tx = self.ev_tx.clone();
+                            let tx = self.ui_tx.clone();
                             let ctx_clone = ctx.clone();
 
                             self.rt.spawn(async move {
                                 match authenticate_with_pat(&domain, &token).await {
                                     Ok(account) => {
-                                        let _ = tx.send(AppEvent::AuthSucceeded {
+                                        let _ = tx.send(UiEvent::AuthSucceeded {
                                             account: Box::new(account),
                                             saved_client_id: None,
                                         });
                                     }
                                     Err(e) => {
-                                        let _ = tx.send(AppEvent::AuthFailed(e.to_string()));
+                                        let _ = tx.send(UiEvent::AuthFailed(e.to_string()));
                                     }
                                 }
                                 ctx_clone.request_repaint();
@@ -638,22 +320,28 @@ impl eframe::App for GitNotiApp {
                     }
                 }
                 ActiveView::Settings => {
-                    let act = render_settings(ui, &mut self.config, &palette);
+                    let unread = self.unread_count.load(Ordering::Relaxed);
+                    let act = {
+                        let mut cfg = self.shared_config.lock().unwrap();
+                        render_settings(ui, &mut cfg, unread, &palette)
+                    };
+
                     if act.config_changed {
-                        self.persist_config();
-                        self.tray_handle
-                            .update_state(self.active_unread_count(), self.config.do_not_disturb);
-                    }
-                    if act.clear_snoozes {
-                        self.config.snoozed_until.clear();
-                        self.persist_config();
-                        self.show_toast("Cleared all snoozed notifications", false);
+                        let cfg_clone = self.shared_config.lock().unwrap().clone();
+                        if let Err(e) = save_config(&cfg_clone) {
+                            self.show_toast(format!("Save error: {}", e), true);
+                        }
+                        let _ = self.daemon_tx.send(DaemonCommand::ConfigUpdated);
                     }
                     if let Some(rm_id) = act.remove_account {
-                        self.config.accounts.retain(|a| a.id != rm_id);
-                        self.items.retain(|i| i.account_id != rm_id);
-                        self.persist_config();
-                        if self.config.accounts.is_empty() {
+                        let empty = {
+                            let mut cfg = self.shared_config.lock().unwrap();
+                            cfg.accounts.retain(|a| a.id != rm_id);
+                            let _ = save_config(&cfg);
+                            cfg.accounts.is_empty()
+                        };
+                        let _ = self.daemon_tx.send(DaemonCommand::SyncNow);
+                        if empty {
                             self.view = ActiveView::Auth;
                         }
                     }
@@ -661,196 +349,308 @@ impl eframe::App for GitNotiApp {
                         self.auth_form = AuthFormState::with_default_domain();
                         self.view = ActiveView::Auth;
                     }
-                    if act.close {
-                        self.view = ActiveView::Feed;
+                    if act.test_notification {
+                        send_test_notification();
+                        self.show_toast("Sent test OS notification!", false);
                     }
-                }
-                ActiveView::Feed => {
-                    // Build distinct project list + tab counts (excluding snoozed)
-                    let mut project_set = BTreeSet::new();
-                    let mut counts = [0usize; 5];
-                    for item in &self.items {
-                        let key = item.key();
-                        if self.config.is_snoozed(&key) {
-                            continue;
-                        }
-                        project_set.insert(item.project_display().to_string());
-                        counts[0] += 1;
-                        let r = item.reason();
-                        if r == crate::models::NotificationReason::Assigned {
-                            counts[1] += 1;
-                        }
-                        if r.is_mention() {
-                            counts[2] += 1;
-                        }
-                        if r.is_review() {
-                            counts[3] += 1;
-                        }
-                        if self.config.is_pinned(&key) {
-                            counts[4] += 1;
-                        }
+                    if act.sync_now {
+                        let _ = self.daemon_tx.send(DaemonCommand::SyncNow);
+                        self.show_toast("Syncing GitLab notifications…", false);
                     }
-                    let projects: Vec<String> = project_set.into_iter().collect();
-
-                    let last_sync_label = self
-                        .last_sync_at
-                        .map(format_relative_time)
-                        .unwrap_or_else(|| "never".to_string());
-
-                    let focus_search = std::mem::take(&mut self.focus_search_next);
-                    let mut sort_order = self.config.sort_order;
-
-                    let header_act = render_header(
-                        ui,
-                        &palette,
-                        self.config.theme,
-                        counts[0],
-                        counts,
-                        self.is_syncing,
-                        self.config.do_not_disturb,
-                        &last_sync_label,
-                        &mut self.search_query,
-                        focus_search,
-                        &mut self.active_tab,
-                        &mut self.selected_project,
-                        &projects,
-                        &mut sort_order,
-                    );
-
-                    if sort_order != self.config.sort_order {
-                        self.config.sort_order = sort_order;
-                        self.persist_config();
+                    if act.hide_to_tray {
+                        Self::hide_to_tray(ctx);
                     }
-                    if header_act.sync_now {
-                        self.trigger_sync(ctx);
+                    if act.quit_app {
+                        self.should_quit.store(true, Ordering::Relaxed);
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
-                    if header_act.toggle_dnd {
-                        self.config.do_not_disturb = !self.config.do_not_disturb;
-                        self.persist_config();
-                        self.tray_handle
-                            .update_state(counts[0], self.config.do_not_disturb);
-                    }
-                    if header_act.toggle_theme {
-                        self.config.theme = match self.config.theme {
-                            AppTheme::Dark => AppTheme::Light,
-                            AppTheme::Light => AppTheme::Dark,
-                        };
-                        self.persist_config();
-                    }
-                    if header_act.open_settings {
-                        self.view = ActiveView::Settings;
-                    }
-                    if header_act.mark_all_done {
-                        self.mark_all_done(ctx);
-                    }
-
-                    // Filter & sort items
-                    let q = self.search_query.trim().to_lowercase();
-                    let mut visible: Vec<&NotificationItem> = self
-                        .items
-                        .iter()
-                        .filter(|item| {
-                            let key = item.key();
-                            if self.config.is_snoozed(&key) {
-                                return false;
-                            }
-                            if let Some(ref proj) = self.selected_project {
-                                if item.project_display() != proj {
-                                    return false;
-                                }
-                            }
-                            match self.active_tab {
-                                FilterTab::All => {}
-                                FilterTab::Assigned => {
-                                    if item.reason() != crate::models::NotificationReason::Assigned
-                                    {
-                                        return false;
-                                    }
-                                }
-                                FilterTab::Mentioned => {
-                                    if !item.reason().is_mention() {
-                                        return false;
-                                    }
-                                }
-                                FilterTab::Review => {
-                                    if !item.reason().is_review() {
-                                        return false;
-                                    }
-                                }
-                                FilterTab::Pinned => {
-                                    if !self.config.is_pinned(&key) {
-                                        return false;
-                                    }
-                                }
-                            }
-                            if !q.is_empty() {
-                                let matches_q = item.title().to_lowercase().contains(&q)
-                                    || item.project_display().to_lowercase().contains(&q)
-                                    || item.todo.author.username.to_lowercase().contains(&q)
-                                    || item.target_ref().to_lowercase().contains(&q);
-                                if !matches_q {
-                                    return false;
-                                }
-                            }
-                            true
-                        })
-                        .collect();
-
-                    // Pinned items float gently to top, then sort by chosen order
-                    visible.sort_by(|a, b| {
-                        let a_pin = self.config.is_pinned(&a.key());
-                        let b_pin = self.config.is_pinned(&b.key());
-                        b_pin
-                            .cmp(&a_pin)
-                            .then_with(|| match self.config.sort_order {
-                                SortOrder::NewestFirst => b.todo.created_at.cmp(&a.todo.created_at),
-                                SortOrder::OldestFirst => a.todo.created_at.cmp(&b.todo.created_at),
-                                SortOrder::ByProject => a
-                                    .project_display()
-                                    .cmp(b.project_display())
-                                    .then_with(|| b.todo.created_at.cmp(&a.todo.created_at)),
-                            })
-                    });
-
-                    let visible_keys: Vec<String> = visible.iter().map(|i| i.key()).collect();
-
-                    let list_act = render_notification_list(
-                        ui,
-                        &visible,
-                        self.selected_key.as_deref(),
-                        &self.config.pinned_keys,
-                        &palette,
-                        is_dark,
-                    );
-
-                    if let Some(sel) = list_act.select_key {
-                        self.selected_key = Some(sel);
-                    }
-                    if let Some(url) = list_act.open_url {
-                        if let Err(e) = open::that(&url) {
-                            self.show_toast(format!("Could not open browser: {}", e), true);
-                        }
-                    }
-                    if let Some(key) = list_act.mark_done {
-                        self.mark_done(&key, ctx);
-                    }
-                    if let Some(key) = list_act.toggle_pin {
-                        self.toggle_pin(&key);
-                    }
-                    if let Some((key, dur)) = list_act.snooze {
-                        self.config.snoozed_until.insert(key, dur.until());
-                        self.persist_config();
-                        self.tray_handle
-                            .update_state(self.active_unread_count(), self.config.do_not_disturb);
-                        self.show_toast(format!("Snoozed for {}", dur.label()), false);
-                    }
-                    if list_act.copied_link {
-                        self.show_toast("Direct link copied to clipboard", false);
-                    }
-
-                    // Process ergonomic keyboard shortcuts
-                    self.handle_keyboard_shortcuts(ctx, &visible_keys);
                 }
             });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_background_daemon(
+    shared_config: Arc<Mutex<AppConfig>>,
+    unread_count: Arc<AtomicUsize>,
+    should_quit: Arc<AtomicBool>,
+    tray_handle: Arc<TrayHandle>,
+    egui_ctx: Context,
+    ui_tx: std::sync::mpsc::Sender<UiEvent>,
+    noti_tx: UnboundedSender<NotiAction>,
+    mut daemon_rx: UnboundedReceiver<DaemonCommand>,
+    mut tray_rx: UnboundedReceiver<TrayCommand>,
+    mut noti_rx: UnboundedReceiver<NotiAction>,
+) {
+    let mut known_keys: HashSet<String> = HashSet::new();
+    let mut has_initial_sync = false;
+    let mut current_items: Vec<NotificationItem> = Vec::new();
+
+    // Perform an initial sync right away if accounts exist
+    sync_all_accounts(
+        &shared_config,
+        &unread_count,
+        &tray_handle,
+        &noti_tx,
+        &mut known_keys,
+        &mut has_initial_sync,
+        &mut current_items,
+    )
+    .await;
+
+    let mut poll_secs = shared_config
+        .lock()
+        .unwrap()
+        .poll_interval_secs
+        .clamp(10, 3600);
+    let mut ticker = tokio::time::interval(Duration::from_secs(poll_secs));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // Consume the immediate first tick since we just synced
+    ticker.tick().await;
+
+    loop {
+        tokio::select! {
+            _ = ticker.tick() => {
+                sync_all_accounts(
+                    &shared_config,
+                    &unread_count,
+                    &tray_handle,
+                    &noti_tx,
+                    &mut known_keys,
+                    &mut has_initial_sync,
+                    &mut current_items,
+                ).await;
+            }
+            Some(cmd) = daemon_rx.recv() => {
+                match cmd {
+                    DaemonCommand::SyncNow => {
+                        sync_all_accounts(
+                            &shared_config,
+                            &unread_count,
+                            &tray_handle,
+                            &noti_tx,
+                            &mut known_keys,
+                            &mut has_initial_sync,
+                            &mut current_items,
+                        ).await;
+                    }
+                    DaemonCommand::ConfigUpdated => {
+                        let (new_secs, dnd) = {
+                            let cfg = shared_config.lock().unwrap();
+                            (cfg.poll_interval_secs.clamp(10, 3600), cfg.do_not_disturb)
+                        };
+                        if new_secs != poll_secs {
+                            poll_secs = new_secs;
+                            ticker = tokio::time::interval(Duration::from_secs(poll_secs));
+                            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                            ticker.tick().await;
+                        }
+                        update_tray_from_items(&tray_handle, &unread_count, dnd, &current_items);
+                    }
+                }
+            }
+            Some(tray_cmd) = tray_rx.recv() => {
+                match tray_cmd {
+                    TrayCommand::OpenSettings => {
+                        let _ = ui_tx.send(UiEvent::ShowSettings);
+                        egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                        egui_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                        egui_ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                        egui_ctx.request_repaint();
+                    }
+                    TrayCommand::OpenUrl(url) => {
+                        let _ = open::that(&url);
+                    }
+                    TrayCommand::RefreshNow => {
+                        sync_all_accounts(
+                            &shared_config,
+                            &unread_count,
+                            &tray_handle,
+                            &noti_tx,
+                            &mut known_keys,
+                            &mut has_initial_sync,
+                            &mut current_items,
+                        ).await;
+                    }
+                    TrayCommand::MarkAllDone => {
+                        let accounts: Vec<Account> = {
+                            let cfg = shared_config.lock().unwrap();
+                            cfg.accounts.iter().filter(|a| a.enabled).cloned().collect()
+                        };
+                        for acc in accounts {
+                            let client = GitLabClient::from_account(&acc);
+                            let _ = client.mark_all_todos_done().await;
+                        }
+                        current_items.clear();
+                        let dnd = shared_config.lock().unwrap().do_not_disturb;
+                        update_tray_from_items(&tray_handle, &unread_count, dnd, &current_items);
+                    }
+                    TrayCommand::TestNotification => {
+                        send_test_notification();
+                    }
+                    TrayCommand::ToggleDnd => {
+                        let dnd = {
+                            let mut cfg = shared_config.lock().unwrap();
+                            cfg.do_not_disturb = !cfg.do_not_disturb;
+                            let _ = save_config(&cfg);
+                            cfg.do_not_disturb
+                        };
+                        update_tray_from_items(&tray_handle, &unread_count, dnd, &current_items);
+                        egui_ctx.request_repaint();
+                    }
+                    TrayCommand::Quit => {
+                        should_quit.store(true, Ordering::Relaxed);
+                        egui_ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                        egui_ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        egui_ctx.request_repaint();
+                        break;
+                    }
+                }
+            }
+            Some(noti_act) = noti_rx.recv() => {
+                match noti_act {
+                    NotiAction::MarkDone { account_id, todo_id } => {
+                        let acc_opt = {
+                            let cfg = shared_config.lock().unwrap();
+                            cfg.accounts.iter().find(|a| a.id == account_id).cloned()
+                        };
+                        if let Some(acc) = acc_opt {
+                            let client = GitLabClient::from_account(&acc);
+                            if client.mark_todo_done(todo_id).await.is_ok() {
+                                current_items.retain(|i| !(i.account_id == account_id && i.todo.id == todo_id));
+                                let dnd = shared_config.lock().unwrap().do_not_disturb;
+                                update_tray_from_items(&tray_handle, &unread_count, dnd, &current_items);
+                                let _ = ui_tx.send(UiEvent::Toast("Marked as done".to_string(), false));
+                                egui_ctx.request_repaint();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn sync_all_accounts(
+    shared_config: &Arc<Mutex<AppConfig>>,
+    unread_count: &Arc<AtomicUsize>,
+    tray_handle: &Arc<TrayHandle>,
+    noti_tx: &UnboundedSender<NotiAction>,
+    known_keys: &mut HashSet<String>,
+    has_initial_sync: &mut bool,
+    current_items: &mut Vec<NotificationItem>,
+) {
+    let (accounts, desktop_enabled, dnd) = {
+        let cfg = shared_config.lock().unwrap();
+        (
+            cfg.accounts
+                .iter()
+                .filter(|a| a.enabled)
+                .cloned()
+                .collect::<Vec<_>>(),
+            cfg.desktop_notifications,
+            cfg.do_not_disturb,
+        )
+    };
+
+    if accounts.is_empty() {
+        current_items.clear();
+        update_tray_from_items(tray_handle, unread_count, dnd, current_items);
+        return;
+    }
+
+    let mut fetched = Vec::new();
+    let mut refreshed = Vec::new();
+
+    for mut acc in accounts {
+        if acc.needs_token_refresh() {
+            if let Ok(updated) = refresh_oauth_token(&acc).await {
+                acc = updated.clone();
+                refreshed.push(updated);
+            }
+        }
+        let client = GitLabClient::from_account(&acc);
+        match client.list_pending_todos().await {
+            Ok(todos) => {
+                for todo in todos {
+                    fetched.push(NotificationItem {
+                        account_id: acc.id,
+                        account_domain: acc.domain.clone(),
+                        todo,
+                    });
+                }
+            }
+            Err(e) => {
+                tracing::warn!("Sync failed for {} (@{}): {}", acc.domain, acc.username, e);
+            }
+        }
+    }
+
+    if !refreshed.is_empty() {
+        let mut cfg = shared_config.lock().unwrap();
+        for updated in refreshed {
+            if let Some(slot) = cfg.accounts.iter_mut().find(|a| a.id == updated.id) {
+                *slot = updated;
+            }
+        }
+        let _ = save_config(&cfg);
+    }
+
+    // Sort newest first
+    fetched.sort_by_key(|a| std::cmp::Reverse(a.todo.created_at));
+
+    // Push OS desktop notifications for newly arrived items
+    let mut newly_arrived = Vec::new();
+    for item in &fetched {
+        let key = item.key();
+        if *has_initial_sync && !known_keys.contains(&key) {
+            newly_arrived.push(item.clone());
+        }
+        known_keys.insert(key);
+    }
+    *has_initial_sync = true;
+
+    if desktop_enabled && !dnd {
+        for item in newly_arrived.iter().take(5) {
+            send_desktop_notification(item, noti_tx.clone());
+        }
+    }
+
+    *current_items = fetched;
+    update_tray_from_items(tray_handle, unread_count, dnd, current_items);
+}
+
+fn update_tray_from_items(
+    tray_handle: &TrayHandle,
+    unread_count: &AtomicUsize,
+    dnd: bool,
+    items: &[NotificationItem],
+) {
+    unread_count.store(items.len(), Ordering::Relaxed);
+    let entries: Vec<TrayNotificationEntry> = items
+        .iter()
+        .take(10)
+        .map(|item| {
+            let short_title = truncate_chars(item.title(), 44);
+            TrayNotificationEntry {
+                label: format!(
+                    "[{}] {} · {}",
+                    item.project_display(),
+                    item.target_ref(),
+                    short_title
+                ),
+                url: item.todo.target_url.clone(),
+            }
+        })
+        .collect();
+    tray_handle.update_state(items.len(), dnd, entries);
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        let head: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{}…", head)
     }
 }
