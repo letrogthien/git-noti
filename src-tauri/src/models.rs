@@ -167,6 +167,18 @@ impl NotificationItem {
     pub fn project_display(&self) -> &str {
         self.todo.project.display_path()
     }
+
+    /// Concise project label (last 2 path segments) so deeply nested GitLab groups
+    /// like `org/sub/team/group/repo` stay scannable in toasts and cards.
+    pub fn project_short(&self) -> String {
+        let full = self.project_display();
+        let parts: Vec<&str> = full.split('/').filter(|s| !s.is_empty()).collect();
+        if parts.len() <= 2 {
+            full.to_string()
+        } else {
+            format!("{}/{}", parts[parts.len() - 2], parts[parts.len() - 1])
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

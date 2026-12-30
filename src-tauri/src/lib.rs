@@ -87,7 +87,7 @@ impl From<&NotificationItem> for NotificationItemDto {
             key: item.key(),
             account_id: item.account_id,
             todo_id: item.todo.id,
-            project: item.project_display().to_string(),
+            project: item.project_short(),
             reason: item.reason().label().to_string(),
             reason_code: item.todo.action_name.clone(),
             target_ref: item.target_ref(),

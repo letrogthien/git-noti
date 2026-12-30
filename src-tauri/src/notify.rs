@@ -3,25 +3,25 @@ use notify_rust::{Notification, Timeout};
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
+#[cfg(target_os = "windows")]
+const WINDOWS_APP_ID: &str = "io.gitnoti.desktop";
+
 #[derive(Debug, Clone)]
 pub enum NotiAction {
     MarkDone { account_id: Uuid, todo_id: u64 },
 }
 
 /// Sends a native OS desktop notification (freedesktop D-Bus on Linux, Toast on Windows).
-/// Always includes the project path, reason, ref, title, and author.
-///
-/// On Linux, supports interactive OS notification actions:
-/// - Clicking the notification (or "Open in Browser") opens the exact GitLab mention URL.
-/// - Clicking "Mark Done" marks the GitLab to-do as done directly in the background.
+/// Uses concise `group/repo` naming and registers `io.gitnoti.desktop` on Windows so
+/// alerts show as **GitNoti** instead of Windows PowerShell.
 pub fn send_desktop_notification(item: &NotificationItem, action_tx: UnboundedSender<NotiAction>) {
     let summary = format!(
-        "[{}] {} · {}",
-        item.project_display(),
+        "{} · {} {}",
+        item.project_short(),
         item.reason().label(),
         item.target_ref()
     );
-    let body = format!("{}\nby @{}", item.title(), item.todo.author.username);
+    let body = format!("{}\n@{}", item.title(), item.todo.author.username);
     let url = item.todo.target_url.clone();
     let account_id = item.account_id;
     let todo_id = item.todo.id;
@@ -65,6 +65,9 @@ pub fn send_desktop_notification(item: &NotificationItem, action_tx: UnboundedSe
                 .summary(&summary)
                 .body(&body)
                 .timeout(Timeout::Milliseconds(8000));
+            #[cfg(target_os = "windows")]
+            n.app_id(WINDOWS_APP_ID);
+
             if let Err(e) = n.show() {
                 tracing::debug!("Desktop notification failed: {}", e);
             }
@@ -77,9 +80,11 @@ pub fn send_test_notification() {
     std::thread::spawn(|| {
         let mut n = Notification::new();
         n.appname("GitNoti")
-            .summary("[demo/git-noti] Mentioned · !42")
-            .body("GitNoti is running in the background and ready to notify you!\nby @git-noti")
+            .summary("gitlab/git-noti · Review !42")
+            .body("GitNoti is running in the background and ready!\n@gitnoti-bot")
             .timeout(Timeout::Milliseconds(6000));
+        #[cfg(target_os = "windows")]
+        n.app_id(WINDOWS_APP_ID);
 
         if let Err(e) = n.show() {
             tracing::debug!("Test notification failed: {}", e);

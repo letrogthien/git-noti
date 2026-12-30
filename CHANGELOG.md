@@ -5,6 +5,12 @@ All notable changes to **GitNoti** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.6] - 2026-12-30
+
+### Fixed
+- Registered `io.gitnoti.desktop` AUMID on Windows native notifications so Windows displays **GitNoti** instead of **Windows PowerShell**.
+- Shortened deeply nested GitLab project paths (`org/sub/team/group/repo` → `group/repo`) across notifications and inbox cards for cleaner readability.
+
 ## [0.4.5] - 2026-12-30
 
 ### Fixed
