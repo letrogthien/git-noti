@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Bell, BellOff, Loader2, Minus, RefreshCw } from "lucide-react";
-import { api, type AppStateDto } from "@/lib/tauri";
+import { Bell, BellOff, Download, Loader2, Minus, RefreshCw } from "lucide-react";
+import { api, type AppStateDto, type UpdateInfoDto } from "@/lib/tauri";
 import { useApplyTheme } from "@/lib/theme";
 import { AuthView } from "@/components/AuthView";
 import { InboxView } from "@/components/InboxView";
@@ -20,6 +20,10 @@ export function App() {
   const [addingAccount, setAddingAccount] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfoDto | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [updatePercent, setUpdatePercent] = useState<number | null>(null);
 
   useApplyTheme(state?.theme);
 
@@ -45,6 +49,8 @@ export function App() {
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    let unlistenUpdate: (() => void) | undefined;
+    let unlistenProgress: (() => void) | undefined;
 
     api.getState().then(setState).catch((e) => showToast(String(e), true));
     api
@@ -55,11 +61,56 @@ export function App() {
       .then((fn) => {
         unlisten = fn;
       });
+    api
+      .onUpdateAvailable((info) => {
+        setUpdateInfo(info);
+      })
+      .then((fn) => {
+        unlistenUpdate = fn;
+      });
+    api
+      .onUpdateProgress((p) => {
+        setUpdatePercent(p.percent);
+      })
+      .then((fn) => {
+        unlistenProgress = fn;
+      });
 
     return () => {
       unlisten?.();
+      unlistenUpdate?.();
+      unlistenProgress?.();
     };
   }, []);
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await api.checkUpdate();
+      setUpdateInfo(info);
+      if (info.available && info.version) {
+        showToast(`Update v${info.version} available!`);
+      } else {
+        showToast(`GitNoti v${info.current_version} is up to date`);
+      }
+    } catch (e) {
+      showToast(String(e), true);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    setUpdating(true);
+    setUpdatePercent(0);
+    try {
+      await api.installUpdate();
+    } catch (e) {
+      setUpdating(false);
+      setUpdatePercent(null);
+      showToast(String(e), true);
+    }
+  };
 
   if (!state) {
     return (
@@ -182,6 +233,30 @@ export function App() {
         </div>
       </header>
 
+      {/* Auto-update Banner */}
+      {updateInfo?.available && updateInfo.version && (
+        <div className="flex items-center justify-between gap-2 border-b border-primary/25 bg-primary/10 px-3.5 py-1.5 text-[11px]">
+          <span className="truncate font-medium text-foreground">
+            {updating
+              ? `Updating to v${updateInfo.version}${updatePercent !== null ? ` (${updatePercent}%)` : "..."}`
+              : `GitNoti v${updateInfo.version} is available`}
+          </span>
+          <button
+            type="button"
+            disabled={updating}
+            onClick={handleInstallUpdate}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[10.5px] font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-60 transition-colors"
+          >
+            {updating ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <Download className="h-3 w-3" />
+            )}
+            {updating ? "Installing..." : "Update"}
+          </button>
+        </div>
+      )}
+
       {/* Segmented Tab Bar */}
       <div className="border-b border-border px-3.5 py-2">
         <div className="grid grid-cols-2 rounded-lg bg-muted p-0.5">
@@ -221,6 +296,12 @@ export function App() {
           onStateChange={setState}
           onAddAccount={() => setAddingAccount(true)}
           onToast={showToast}
+          updateInfo={updateInfo}
+          checkingUpdate={checkingUpdate}
+          updating={updating}
+          updatePercent={updatePercent}
+          onCheckUpdate={handleCheckUpdate}
+          onInstallUpdate={handleInstallUpdate}
         />
       )}
 

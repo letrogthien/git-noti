@@ -55,6 +55,19 @@ export interface UpdateSettingsPayload {
   launch_at_login?: boolean;
 }
 
+export interface UpdateInfoDto {
+  available: boolean;
+  current_version: string;
+  version: string | null;
+  body: string | null;
+}
+
+export interface UpdateProgressDto {
+  downloaded: number;
+  total: number | null;
+  percent: number | null;
+}
+
 export const api = {
   getState: () => invoke<AppStateDto>("get_state"),
   normalizeDomain: (domain: string) =>
@@ -83,11 +96,19 @@ export const api = {
     invoke<void>("resize_toast_window", { height }),
   dismissToastWindow: () => invoke<void>("dismiss_toast_window"),
   hideToTray: () => invoke<void>("hide_to_tray"),
+  checkUpdate: () => invoke<UpdateInfoDto>("check_update"),
+  installUpdate: () => invoke<void>("install_update"),
   quitApp: () => invoke<void>("quit_app"),
   onStateUpdated: (cb: (state: AppStateDto) => void): Promise<UnlistenFn> =>
     listen<AppStateDto>("state-updated", (ev) => cb(ev.payload)),
   onPushToast: (cb: (item: NotificationItemDto) => void): Promise<UnlistenFn> =>
     listen<NotificationItemDto>("push-toast", (ev) => cb(ev.payload)),
+  onUpdateAvailable: (cb: (info: UpdateInfoDto) => void): Promise<UnlistenFn> =>
+    listen<UpdateInfoDto>("update-available", (ev) => cb(ev.payload)),
+  onUpdateProgress: (
+    cb: (progress: UpdateProgressDto) => void
+  ): Promise<UnlistenFn> =>
+    listen<UpdateProgressDto>("update-progress", (ev) => cb(ev.payload)),
 };
 
 export function resolveDarkMode(theme: AppTheme): boolean {

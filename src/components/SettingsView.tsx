@@ -1,6 +1,8 @@
 import {
   Bell,
   BellOff,
+  Download,
+  Loader2,
   Monitor,
   Moon,
   Plus,
@@ -14,6 +16,7 @@ import {
   type AppStateDto,
   type AppTheme,
   type NotificationMode,
+  type UpdateInfoDto,
 } from "@/lib/tauri";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +29,12 @@ interface SettingsViewProps {
   onStateChange: (next: AppStateDto) => void;
   onAddAccount: () => void;
   onToast: (message: string, isError?: boolean) => void;
+  updateInfo: UpdateInfoDto | null;
+  checkingUpdate: boolean;
+  updating: boolean;
+  updatePercent: number | null;
+  onCheckUpdate: () => void;
+  onInstallUpdate: () => void;
 }
 
 const POLL_OPTIONS = [
@@ -62,6 +71,12 @@ export function SettingsView({
   onStateChange,
   onAddAccount,
   onToast,
+  updateInfo,
+  checkingUpdate,
+  updating,
+  updatePercent,
+  onCheckUpdate,
+  onInstallUpdate,
 }: SettingsViewProps) {
   const updateSetting = async (
     patch: Parameters<typeof api.updateSettings>[0]
@@ -328,15 +343,48 @@ export function SettingsView({
       </div>
 
       {/* Footer */}
-      <footer className="flex items-center justify-between border-t border-border bg-card/70 px-3.5 py-2.5 text-[11px] text-muted-foreground">
-        <span>v0.4.7 · Running in Tray</span>
+      <footer className="flex items-center justify-between gap-2 border-t border-border bg-card/70 px-3.5 py-2.5 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="shrink-0">v0.4.8</span>
+          {updateInfo?.available && updateInfo.version ? (
+            <button
+              type="button"
+              disabled={updating}
+              onClick={onInstallUpdate}
+              className="inline-flex items-center gap-1 rounded-md bg-primary/15 px-1.5 py-0.5 text-[10.5px] font-semibold text-primary hover:bg-primary/25 disabled:opacity-60 transition-colors"
+            >
+              {updating ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Download className="h-3 w-3" />
+              )}
+              {updating
+                ? `${updatePercent ?? 0}%`
+                : `Update v${updateInfo.version}`}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={checkingUpdate}
+              onClick={onCheckUpdate}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-60 transition-colors"
+            >
+              {checkingUpdate ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Download className="h-3 w-3" />
+              )}
+              {checkingUpdate ? "Checking..." : "Check updates"}
+            </button>
+          )}
+        </div>
         <Button
           variant="destructive"
           size="xs"
           onClick={() => api.quitApp()}
         >
           <Power className="h-3 w-3" />
-          Quit GitNoti
+          Quit
         </Button>
       </footer>
     </div>

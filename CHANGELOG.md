@@ -5,6 +5,14 @@ All notable changes to **GitNoti** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.8] - 2026-12-30
+
+### Added
+- **Built-in Auto-Updater** (`tauri-plugin-updater`) backed by signed GitHub Releases (`latest.json`):
+  - Silent background check on startup (and every 6 hours) with an inline **Update & Restart** banner when a new version is published.
+  - Manual **Check updates** button in **Accounts & Settings** footer with live download percentage progress.
+  - Automatic passive installation & restart on Windows (`.msi`/`.exe`) and Linux (`.AppImage`).
+
 ## [0.4.7] - 2026-12-30
 
 ### Added

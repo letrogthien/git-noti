@@ -24,6 +24,7 @@ use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::Color;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Size, State, WindowEvent};
+use tauri_plugin_updater::UpdaterExt;
 use tokio::sync::mpsc::{self as tokio_mpsc, UnboundedReceiver, UnboundedSender};
 use uuid::Uuid;
 
@@ -428,6 +429,89 @@ fn hide_to_tray(app: AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.hide();
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateInfoDto {
+    pub available: bool,
+    pub current_version: String,
+    pub version: Option<String>,
+    pub body: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateProgressDto {
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub percent: Option<u8>,
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<UpdateInfoDto, String> {
+    let current_version = app.package_info().version.to_string();
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Updater unavailable: {}", e))?;
+    match updater
+        .check()
+        .await
+        .map_err(|e| format!("Update check failed: {}", e))?
+    {
+        Some(update) => Ok(UpdateInfoDto {
+            available: true,
+            current_version,
+            version: Some(update.version),
+            body: update.body,
+        }),
+        None => Ok(UpdateInfoDto {
+            available: false,
+            current_version,
+            version: None,
+            body: None,
+        }),
+    }
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Updater unavailable: {}", e))?;
+    let Some(update) = updater
+        .check()
+        .await
+        .map_err(|e| format!("Update check failed: {}", e))?
+    else {
+        return Err("Already on the latest version".to_string());
+    };
+
+    let app_for_progress = app.clone();
+    let mut downloaded: u64 = 0;
+    update
+        .download_and_install(
+            move |chunk_len, content_len| {
+                downloaded = downloaded.saturating_add(chunk_len as u64);
+                let percent = content_len.and_then(|total| {
+                    downloaded
+                        .saturating_mul(100)
+                        .checked_div(total)
+                        .map(|p| p.min(100) as u8)
+                });
+                let _ = app_for_progress.emit(
+                    "update-progress",
+                    UpdateProgressDto {
+                        downloaded,
+                        total: content_len,
+                        percent,
+                    },
+                );
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| format!("Failed to install update: {}", e))?;
+
+    app.restart();
 }
 
 #[tauri::command]
@@ -935,6 +1019,7 @@ pub fn run() {
     let setup_daemon_tx = daemon_tx.clone();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(SharedState {
             config: Arc::clone(&shared_config),
             snapshot: Arc::clone(&snapshot),
@@ -956,6 +1041,8 @@ pub fn run() {
             resize_toast_window,
             dismiss_toast_window,
             hide_to_tray,
+            check_update,
+            install_update,
             quit_app,
         ])
         .on_window_event(|window, event| {
@@ -967,6 +1054,28 @@ pub fn run() {
         })
         .setup(move |app| {
             let app_handle = app.handle().clone();
+
+            // Periodic silent update check (15s after launch, then every 6 hours)
+            let update_handle = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(15)).await;
+                let mut ticker = tokio::time::interval(Duration::from_secs(6 * 3600));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    ticker.tick().await;
+                    if let Ok(updater) = update_handle.updater() {
+                        if let Ok(Some(update)) = updater.check().await {
+                            let info = UpdateInfoDto {
+                                available: true,
+                                current_version: update_handle.package_info().version.to_string(),
+                                version: Some(update.version),
+                                body: update.body,
+                            };
+                            let _ = update_handle.emit("update-available", info);
+                        }
+                    }
+                }
+            });
 
             // Force true transparent WebView2/WebKit background so rounded corners
             // never show a white or gray rectangular box on Windows or Linux.
