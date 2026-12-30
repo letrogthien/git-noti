@@ -48,14 +48,11 @@
     @apply border-border;
   }
 
+  html,
   body {
     font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
     user-select: none;
     overflow: hidden;
-  }
-
-  body.toast-window,
-  html.toast-window {
     background: transparent !important;
   }
 

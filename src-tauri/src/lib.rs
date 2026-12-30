@@ -429,17 +429,17 @@ fn position_main_near_tray(win: &tauri::WebviewWindow) {
         let mon_pos = monitor.position();
         let mon_size = monitor.size();
         let win_size = win.outer_size().unwrap_or(tauri::PhysicalSize::new(
-            (400.0 * scale) as u32,
-            (540.0 * scale) as u32,
+            (436.0 * scale) as u32,
+            (596.0 * scale) as u32,
         ));
-        let margin_x = (12.0 * scale) as i32;
+        let margin_x = (8.0 * scale) as i32;
         let x = mon_pos.x + (mon_size.width as i32) - (win_size.width as i32) - margin_x;
 
         #[cfg(target_os = "windows")]
         let y =
-            mon_pos.y + (mon_size.height as i32) - (win_size.height as i32) - (52.0 * scale) as i32;
+            mon_pos.y + (mon_size.height as i32) - (win_size.height as i32) - (48.0 * scale) as i32;
         #[cfg(not(target_os = "windows"))]
-        let y = mon_pos.y + (40.0 * scale) as i32;
+        let y = mon_pos.y + (34.0 * scale) as i32;
 
         let _ = win.set_position(PhysicalPosition::new(x, y));
     }

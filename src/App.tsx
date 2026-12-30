@@ -63,8 +63,10 @@ export function App() {
 
   if (!state) {
     return (
-      <div className="flex h-screen items-center justify-center bg-background text-muted-foreground">
-        <Loader2 className="h-5 w-5 animate-spin text-primary" />
+      <div className="h-screen w-screen p-2 bg-transparent">
+        <div className="flex h-full w-full items-center justify-center rounded-2xl border border-border bg-background text-muted-foreground shadow-2xl">
+          <Loader2 className="h-5 w-5 animate-spin text-primary" />
+        </div>
       </div>
     );
   }
@@ -73,18 +75,20 @@ export function App() {
 
   if (showAuth) {
     return (
-      <div className="h-screen w-screen overflow-hidden border border-border bg-background text-foreground">
-        <AuthView
-          state={state}
-          canCancel={state.accounts.length > 0}
-          onSuccess={(next, msg) => {
-            setState(next);
-            setAddingAccount(false);
-            setTab("inbox");
-            showToast(msg);
-          }}
-          onCancel={() => setAddingAccount(false)}
-        />
+      <div className="h-screen w-screen p-2 bg-transparent">
+        <div className="h-full w-full overflow-hidden rounded-2xl border border-border bg-background text-foreground shadow-2xl">
+          <AuthView
+            state={state}
+            canCancel={state.accounts.length > 0}
+            onSuccess={(next, msg) => {
+              setState(next);
+              setAddingAccount(false);
+              setTab("inbox");
+              showToast(msg);
+            }}
+            onCancel={() => setAddingAccount(false)}
+          />
+        </div>
       </div>
     );
   }
@@ -102,12 +106,13 @@ export function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden border border-border bg-background text-foreground">
-      {/* Custom Frameless Drag Bar */}
-      <header
-        data-tauri-drag-region
-        className="flex items-center justify-between border-b border-border bg-card/85 px-3.5 py-2.5 backdrop-blur"
-      >
+    <div className="h-screen w-screen p-2 bg-transparent">
+      <div className="relative flex h-full w-full flex-col overflow-hidden rounded-2xl border border-border bg-background text-foreground shadow-[0_24px_60px_rgba(0,0,0,0.55)]">
+        {/* Custom Frameless Drag Bar */}
+        <header
+          data-tauri-drag-region
+          className="flex items-center justify-between border-b border-border bg-card/90 px-3.5 py-2.5 backdrop-blur"
+        >
         <div data-tauri-drag-region className="flex items-center gap-2">
           <span
             className={cn(
@@ -219,19 +224,20 @@ export function App() {
         />
       )}
 
-      {/* In-app Feedback Toast */}
-      {toast && (
-        <div
-          className={cn(
-            "fixed bottom-12 left-1/2 z-50 -translate-x-1/2 rounded-lg border px-3 py-1.5 text-[11.5px] font-medium shadow-lg backdrop-blur",
-            toast.isError
-              ? "border-destructive/40 bg-destructive/15 text-destructive"
-              : "border-border bg-card/95 text-foreground"
-          )}
-        >
-          {toast.text}
-        </div>
-      )}
+        {/* In-app Feedback Toast */}
+        {toast && (
+          <div
+            className={cn(
+              "absolute bottom-12 left-1/2 z-50 -translate-x-1/2 rounded-lg border px-3 py-1.5 text-[11.5px] font-medium shadow-lg backdrop-blur whitespace-nowrap",
+              toast.isError
+                ? "border-destructive/40 bg-destructive/15 text-destructive"
+                : "border-border bg-card/95 text-foreground"
+            )}
+          >
+            {toast.text}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

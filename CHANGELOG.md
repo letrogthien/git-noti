@@ -5,6 +5,12 @@ All notable changes to **GitNoti** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.3] - 2026-12-30
+
+### Changed
+- Enabled true `rounded-2xl` transparent window shell with drop shadow on the main tray popover (`420×580` inner card) so it matches the Linear/Raycast design pixel-for-pixel.
+- Added `· Connected` / `· Paused` live status indicators on account cards.
+
 ## [0.4.2] - 2026-12-30
 
 ### Changed
